@@ -3492,7 +3492,7 @@ function autoFillCurrentPeriod() {
 }
 
 function populateAdminDropdowns() {
-    ["adminApt", "adminEmailApt", "masterUchApt", "masterObApt", "masterChApt", "masterIdApt", "masterBookApt", "docAptSelect", "masterInfoApt", "emailAptTarget"].forEach(id => {
+    ["adminApt", "adminEmailApt", "masterUchApt", "masterObApt", "masterChApt", "masterIdApt", "docAptSelect", "masterInfoApt", "emailAptTarget"].forEach(id => {
         const sel = document.getElementById(id);
         if (sel && sel.options.length <= 1) {
             sel.innerHTML = '<option value="">Избери апартамент</option>';
@@ -3671,91 +3671,7 @@ window.loadPaymentDue = async function() {
     }
 };
 
-window.loadBookData = async function () {
-    const requestContext = captureRouteRequestContext();
-    const apt = document.getElementById("masterBookApt").value;
-    if (!apt) return;
-
-    // Clear fields first
-    const fields = ["Owner", "Email", "Occupants", "EntryDate", "Pets", "Purpose"];
-    fields.forEach(f => {
-        const el = document.getElementById("book-" + f);
-        if (el) el.value = "";
-    });
-
-    try {
-        const result = await apiCall('getBookData', { apartment: apt });
-        throwIfStaleRouteRequestContext(requestContext);
-        if (result && result.success && result.data) {
-            const d = result.data;
-            if (d["Собственик"]) document.getElementById("book-Owner").value = d["Собственик"];
-            if (d["Имейл"]) document.getElementById("book-Email").value = d["Имейл"];
-            if (d["Обитатели"]) document.getElementById("book-Occupants").value = d["Обитатели"];
-            if (d["Домашни любимци"]) document.getElementById("book-Pets").value = d["Домашни любимци"];
-            if (d["Предназначение"]) document.getElementById("book-Purpose").value = d["Предназначение"];
-
-            if (d["Дата вписване"]) {
-                try {
-                    const date = new Date(d["Дата вписване"]);
-                    if (!isNaN(date.getTime())) {
-                        document.getElementById("book-EntryDate").value = date.toISOString().split('T')[0];
-                    }
-                } catch (e) { }
-            }
-        }
-    } catch (e) {
-        if (isStaleRouteRequestError(e)) return;
-        showToast("Грешка при зареждане на данните", "error");
-    }
-}
-
-window.submitBookData = async function () {
-    const requestContext = captureRouteRequestContext();
-    const apt = document.getElementById("masterBookApt").value;
-    if (!apt) {
-        showToast("Моля, изберете апартамент!", "error");
-        return;
-    }
-
-    const mapping = [
-        { id: "book-Owner", key: "Собственик" },
-        { id: "book-Email", key: "Имейл" },
-        { id: "book-Occupants", key: "Обитатели" },
-        { id: "book-EntryDate", key: "Дата вписване" },
-        { id: "book-Pets", key: "Домашни любимци" },
-        { id: "book-Purpose", key: "Предназначение" }
-    ];
-
-    const updates = {};
-    mapping.forEach(item => {
-        const el = document.getElementById(item.id);
-        if (el) updates[item.key] = el.value;
-    });
-
-    const btn = document.getElementById('book-save-btn');
-    showSaving(btn, "Записване...");
-
-    try {
-        const result = await apiCall('updateBookData', {
-            pin: getStoredPin(),
-            apartment: apt,
-            updates: JSON.stringify(updates)
-        });
-
-        throwIfStaleRouteRequestContext(requestContext);
-        if (result && result.success) {
-            showToast("✅ Книгата на ЕС е успешно обновена за " + apt, "success");
-        } else {
-            showToast(result?.error || "Грешка при запис", "error");
-        }
-    } catch (e) {
-        if (isStaleRouteRequestError(e)) return;
-        console.error(e);
-        showToast("Възникна грешка при записа", "error");
-    } finally {
-        if (isCurrentRouteRequestContext(requestContext)) hideSaving(btn, "Запиши Промените");
-    }
-}
+// REM-HB-DECOMM-01: Centralized electronic House Book (КНИГА_ОБИТАТЕЛИ) client API callers removed.
 
 // ==============================================
 // ЗАРЕЖДАНЕ НА ТЕКУЩИ НАЧИСЛЕНИЯ ЗА ИЗБРАН ПЕРИОД
@@ -4424,7 +4340,7 @@ window.switchMasterTab = function (tab, btn) {
             btn.style.color = "white";
             btn.style.borderColor = "var(--primary)";
         }
-        switchZuesSubTab('z-book');
+        switchZuesSubTab('z-meeting');
     }
 
     _masterDirtyTab = null;
@@ -5921,8 +5837,9 @@ window.deleteSuperException = async function (rowIdx, expectedTargetId, expected
 // ==============================================
 
 window.switchZuesSubTab = function (subId) {
+    const normalizedSubId = (subId === 'z-docs' || subId === 'z-meeting') ? subId : 'z-meeting';
     document.querySelectorAll(".zues-sub-panel").forEach(p => p.style.display = "none");
-    const target = document.getElementById("zub-" + subId);
+    const target = document.getElementById("zub-" + normalizedSubId);
     if (target) target.style.display = "block";
 
     document.querySelectorAll(".zues-sub-btn").forEach(btn => {
@@ -5930,181 +5847,16 @@ window.switchZuesSubTab = function (subId) {
         btn.setAttribute("aria-selected", "false");
         btn.setAttribute("aria-expanded", "false");
     });
-    const activeBtn = document.getElementById("zues-btn-" + subId);
+    const activeBtn = document.getElementById("zues-btn-" + normalizedSubId);
     if (activeBtn) {
         activeBtn.classList.add("active");
         activeBtn.setAttribute("aria-selected", "true");
         activeBtn.setAttribute("aria-expanded", "true");
     }
 
-    if (subId === 'z-meeting') {
+    if (normalizedSubId === 'z-meeting') {
         populateAttendanceTable();
     }
-    if (subId === 'z-fullbook') {
-        loadFullBook();
-    }
-}
-
-// ==============================================
-// 📋 ЦЯЛА ДОМОВА КНИГА
-// ==============================================
-
-let _fullBookData = []; // кеш за търсене
-
-window.loadFullBook = async function () {
-    const requestContext = captureRouteRequestContext();
-    const tbody = document.getElementById("fullBookBody");
-    const status = document.getElementById("fullBookStatus");
-    tbody.innerHTML = '<tr><td colspan="7" style="padding:20px; text-align:center; color:#aaa;">⏳ Зареждане...</td></tr>';
-    if (status) status.textContent = "";
-
-    const result = await apiCall('getFullBook', { pin: getStoredPin() });
-    throwIfStaleRouteRequestContext(requestContext);
-
-    if (!result || !result.success) {
-        tbody.innerHTML = '<tr><td colspan="7" style="padding:20px; text-align:center; color:red;">❌ Грешка при зареждане</td></tr>';
-        return;
-    }
-
-    _fullBookData = result.rows || [];
-    renderBookTable(_fullBookData);
-
-    if (status) {
-        const filled = _fullBookData.filter(r => r["Собственик"] && r["Собственик"].trim() !== "").length;
-        status.textContent = `Общо: ${_fullBookData.length} апартамента | Попълнени: ${filled} | Непопълнени: ${_fullBookData.length - filled}`;
-    }
-}
-
-function renderBookTable(rows) {
-    const tbody = document.getElementById("fullBookBody");
-    if (!tbody) return;
-    tbody.innerHTML = "";
-    if (!rows || rows.length === 0) {
-        const emptyTr = document.createElement("tr");
-        const emptyTd = document.createElement("td");
-        emptyTd.colSpan = 7;
-        emptyTd.style.cssText = "padding:20px; text-align:center; color:#aaa;";
-        emptyTd.textContent = "Няма данни в книгата.";
-        emptyTr.appendChild(emptyTd);
-        tbody.appendChild(emptyTr);
-        return;
-    }
-
-    rows.forEach((r, idx) => {
-        const ownerVal = String(r["Собственик"] || "");
-        const hasMissing = ownerVal.trim() === "";
-        const aptVal = String(r["Апартамент"] || "");
-        const tr = document.createElement("tr");
-        tr.style.cssText = (hasMissing ? "background:#fffbf0;" : (idx % 2 === 0 ? "" : "background:#fafbfd;")) + " cursor:pointer;";
-        tr.addEventListener("click", () => {
-            switchZuesSubTab('z-book');
-            const aptSel = document.getElementById('masterBookApt');
-            if (aptSel) aptSel.value = aptVal;
-            loadBookData();
-        });
-
-        const tdApt = document.createElement("td");
-        tdApt.style.cssText = "padding:9px 12px; font-weight:700; color:#3b6edc;";
-        tdApt.textContent = aptVal || "—";
-        if (hasMissing) {
-            const mark = document.createElement("span");
-            mark.style.cssText = "color:#e67e22; font-size:11px; margin-left:4px;";
-            mark.textContent = "⚠️";
-            tdApt.appendChild(mark);
-        }
-
-        const tdOwner = document.createElement("td");
-        tdOwner.style.padding = "9px 12px";
-        if (hasMissing) {
-            const ph = document.createElement("span");
-            ph.style.color = "#ccc";
-            ph.textContent = "непопълнено";
-            tdOwner.appendChild(ph);
-        } else {
-            tdOwner.textContent = ownerVal;
-        }
-
-        const makeCell = (val) => {
-            const td = document.createElement("td");
-            td.style.cssText = "padding:9px 12px; font-size:12px;";
-            td.textContent = (val !== undefined && val !== null && String(val) !== "") ? String(val) : "—";
-            return td;
-        };
-
-        tr.append(
-            tdApt,
-            tdOwner,
-            makeCell(r["Имейл"]),
-            makeCell(r["Обитатели"]),
-            makeCell(r["Предназначение"]),
-            makeCell(r["Дата вписване"]),
-            makeCell(r["Домашни любимци"])
-        );
-        tbody.appendChild(tr);
-    });
-}
-
-window.filterBookTable = function () {
-    const q = (document.getElementById("bookSearchInput").value || "").toLowerCase();
-    if (!q) {
-        renderBookTable(_fullBookData);
-        return;
-    }
-    const filtered = _fullBookData.filter(r =>
-        Object.values(r).some(v => String(v).toLowerCase().includes(q))
-    );
-    renderBookTable(filtered);
-    const status = document.getElementById("fullBookStatus");
-    if (status) status.textContent = `Намерени: ${filtered.length} от ${_fullBookData.length} апартамента`;
-}
-
-window.printFullBook = function () {
-    if (!_fullBookData || _fullBookData.length === 0) {
-        showToast("Заредете книгата преди печат!", "error");
-        return;
-    }
-
-    const rows = _fullBookData.map((r, idx) => `
-        <tr style="${idx % 2 === 0 ? '' : 'background:#f9f9f9;'}">
-            <td style="padding:6px 8px; border:1px solid #ddd; font-weight:600;">${escapeHtmlSafe_(r["Апартамент"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd;">${escapeHtmlSafe_(r["Собственик"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd; font-size:11px;">${escapeHtmlSafe_(r["Имейл"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd;">${escapeHtmlSafe_(r["Обитатели"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd;">${escapeHtmlSafe_(r["Предназначение"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd;">${escapeHtmlSafe_(r["Дата вписване"] || "—")}</td>
-            <td style="padding:6px 8px; border:1px solid #ddd;">${escapeHtmlSafe_(r["Домашни любимци"] || "—")}</td>
-        </tr>`).join('');
-
-    const html = `<!DOCTYPE html><html><head>
-        <meta charset="UTF-8">
-        <title>Домова книга — Чл. 7 от ЗУЕС</title>
-        <style>
-            body { font-family: Arial, sans-serif; font-size: 13px; padding: 30px; color: #222; }
-            h2 { text-align: center; margin-bottom: 4px; }
-            p.subtitle { text-align: center; font-size: 12px; color: #666; margin-bottom: 20px; }
-            table { width: 100%; border-collapse: collapse; }
-            th { background: #1a1a2e; color: white; padding: 8px; border: 1px solid #333; font-size: 12px; }
-            @media print { button { display: none; } }
-        </style>
-    </head><body>
-        <h2>📋 ДОМОВА КНИГА — Книга на етажната собственост (Чл. 7 от ЗУЕС)</h2>
-        <p class="subtitle">Дата на извличане: ${new Date().toLocaleDateString('bg-BG')} г. | Общо апартаменти: ${_fullBookData.length}</p>
-        <table>
-            <thead><tr>
-                <th>Апт.</th><th>Собственик/ци</th><th>Имейл</th>
-                <th>Обитатели</th><th>Предназн.</th><th>Дата вписване</th><th>Домашни</th>
-            </tr></thead>
-            <tbody>${rows}</tbody>
-        </table>
-        <div style="margin-top:30px; font-size:11px; color:#888; text-align:right;">
-            Управлявано от системата за управление на ЕС
-        </div>
-        <br><button onclick="window.print()" style="padding:8px 20px; background:#1a1a2e; color:white; border:none; border-radius:6px; cursor:pointer; font-size:13px;">🖨️ Печат</button>
-    </body></html>`;
-
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
 }
 
 window.populateAttendanceTable = async function () {
@@ -6276,23 +6028,25 @@ window.generateMeetingMinutes = function () {
 }
 
 window.printOwnerDeclaration = async function () {
-    const requestContext = captureRouteRequestContext();
-    const apt = document.getElementById("docAptSelect").value;
+    // REM-HB-DECOMM-01: Purely local (client-side) printable blank under Art. 7, para. 3 ZUES.
+    // ZERO server calls (no getBookData / no КНИГА_ОБИТАТЕЛИ), ZERO personal data stored or transmitted.
+    const aptSel = document.getElementById("docAptSelect");
+    const apt = aptSel ? String(aptSel.value || '').trim() : '';
     if (!apt) {
         showToast("Моля, изберете апартамент", "warning");
         return;
     }
 
-    // Зареждаме данните от Книгата (ако са налични)
-    const result = await apiCall('getBookData', { apartment: apt });
-    throwIfStaleRouteRequestContext(requestContext);
-    const data = result?.data || {};
-
-    const ownerName = data.Owner || '';
-    const occupants = data.Occupants || '';
-    const purpose = data.Purpose || '';
-    const pets = data.Pets || '';
-    const idealParts = data.IdealParts || '';
+    const safeApt = typeof escapeHtmlSafe_ === 'function' ? escapeHtmlSafe_(apt) : apt;
+    const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apt) : apt;
+    const rawIdeal = (typeof _currentIdealParts === 'object' && _currentIdealParts && _currentIdealParts[normApt] !== undefined)
+        ? parseFloat(_currentIdealParts[normApt])
+        : NaN;
+    const idealParts = Number.isFinite(rawIdeal) && rawIdeal > 0 ? (rawIdeal.toFixed(2) + '%') : '';
+    const ownerName = '';
+    const occupants = '';
+    const purpose = '';
+    const pets = '';
 
     let html = `
         <div style="font-family: Arial, sans-serif; padding: 30px; max-width: 900px; margin: auto; line-height: 1.4; font-size: 12px; color: #000;">
@@ -6301,7 +6055,7 @@ window.printOwnerDeclaration = async function () {
             </p>
             
             <p style="text-align:justify;">
-                Долуподписаният/ата <strong>${ownerName ? ownerName : '...........................................................................'}</strong>, в качеството си на собственик/ползвател, декларирам следните данни за вписване в книгата на етажната собственост съгласно чл. 7, ал. 2 от ЗУЕС относно самостоятелен обект <strong>№ ${apt}</strong> в сграда в режим на етажна собственост по реда на чл. 7, ал. 3 от ЗУЕС:
+                Долуподписаният/ата <strong>${ownerName ? ownerName : '...........................................................................'}</strong>, в качеството си на собственик/ползвател, декларирам следните данни за вписване в книгата на етажната собственост съгласно чл. 7, ал. 2 от ЗУЕС относно самостоятелен обект <strong>№ ${safeApt}</strong> в сграда в режим на етажна собственост по реда на чл. 7, ал. 3 от ЗУЕС:
             </p>
             
             <p>1. Местонахождение (вход, етаж и № на обекта в сградата): ..............................................................</p>

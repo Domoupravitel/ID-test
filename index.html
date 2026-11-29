@@ -121,7 +121,7 @@
     </noscript>
     <link rel="stylesheet" href="style.css?v=1795026000005">
         <script src="firestore-client.js" defer></script>
-        <script src="app.js?v=1795026000030" defer></script>
+        <script src="app.js?v=t2-only-e9fe53c46d06a523" defer></script>
         <script src="recurring-expenses.js" defer></script>
         <script src="fin01-payment.js" defer></script>
         <script src="maintenance-ledger.js?v=1795026000002" defer></script>
@@ -1715,106 +1715,14 @@
                         <div id="master-tab-zues" class="master-panel" style="display:none;">
                             <div class="zues-sub-tabs-bar"
                                 style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 15px; border-bottom: 1px solid #eee; padding-bottom: 10px;">
-                                <button type="button" id="zues-btn-z-book" class="admin-btn secondary small zues-sub-btn active" style="padding: 6px 10px; font-size: 11px;"
-                                    onclick="switchZuesSubTab('z-book')" aria-selected="true" aria-expanded="true">📖 Книга на ЕС</button>
-                                <button type="button" id="zues-btn-z-fullbook" class="admin-btn secondary small zues-sub-btn" style="padding: 6px 10px; font-size: 11px;"
-                                    onclick="switchZuesSubTab('z-fullbook')" aria-selected="false" aria-expanded="false">📋 Цяла книга</button>
-                                <button type="button" id="zues-btn-z-meeting" class="admin-btn secondary small zues-sub-btn" style="padding: 6px 10px; font-size: 11px;"
-                                    onclick="switchZuesSubTab('z-meeting')" aria-selected="false" aria-expanded="false">🤝 Общо събрание</button>
+                                <button type="button" id="zues-btn-z-meeting" class="admin-btn secondary small zues-sub-btn active" style="padding: 6px 10px; font-size: 11px;"
+                                    onclick="switchZuesSubTab('z-meeting')" aria-selected="true" aria-expanded="true">🤝 Общо събрание</button>
                                 <button type="button" id="zues-btn-z-docs" class="admin-btn secondary small zues-sub-btn" style="padding: 6px 10px; font-size: 11px;"
                                     onclick="switchZuesSubTab('z-docs')" aria-selected="false" aria-expanded="false">📄 Декларации</button>
                             </div>
 
-                            <!-- Sub-Tab: Book -->
-                            <div id="zub-z-book" class="zues-sub-panel">
-                                <h4 class="admin-subtitle">Книга на етажната собственост (Чл. 7)</h4>
-                                <div
-                                    style="background: rgba(0,0,0,0.02); padding: 15px; border-radius: 12px; border: 1px solid rgba(0,0,0,0.05);">
-                                    <label class="admin-label">Изберете Апартамент</label>
-                                    <select id="masterBookApt" class="admin-input" onchange="loadBookData()"></select>
-
-                                    <div id="book-fields-container" style="margin-top: 15px;">
-                                        <label class="admin-label">Собственик / Собственици</label>
-                                        <textarea id="book-Owner" class="admin-input" style="min-height:60px;"
-                                            placeholder="Един: Иван Иванов Иванов&#10;Няколко: Иван Иванов, Мария Иванова"></textarea>
-                                        <p style="font-size:11px; color:#888; margin:-6px 0 10px; padding-left:2px;">ℹ️ При
-                                            няколко собственици — въведете имената разделени с запетая.</p>
-                                        <label class="admin-label">Имейл</label>
-                                        <input type="email" id="book-Email" class="admin-input">
-                                        <label class="admin-label">Обитатели</label>
-                                        <textarea id="book-Occupants" class="admin-input"
-                                            placeholder="Имена на всички обитатели, разделени с запетая"></textarea>
-                                        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                                            <div>
-                                                <label class="admin-label">Дата вписване</label>
-                                                <input type="date" id="book-EntryDate" class="admin-input">
-                                            </div>
-                                            <div>
-                                                <label class="admin-label">Предназначение</label>
-                                                <select id="book-Purpose" class="admin-input">
-                                                    <option value="Жилищно">Жилищно</option>
-                                                    <option value="Офис">Офис</option>
-                                                    <option value="Търговско">Търговско</option>
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <label class="admin-label">Домашни любимци</label>
-                                        <input type="text" id="book-Pets" class="admin-input" placeholder="пр. куче, котка...">
-                                    </div>
-                                    <button id="book-save-btn" class="admin-btn primary" style="width:100%; margin-top:20px;"
-                                        onclick="submitBookData()">Запиши Промените</button>
-                                </div>
-                            </div>
-
-                            <!-- Sub-Tab: Full Book View -->
-                            <div id="zub-z-fullbook" class="zues-sub-panel" style="display:none;">
-                                <div
-                                    style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-                                    <h4 class="admin-subtitle" style="margin:0;">📋 Домова книга — всички апартаменти</h4>
-                                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                                        <input type="text" id="bookSearchInput" class="admin-input"
-                                            style="max-width:180px; padding:7px 12px; font-size:13px;" placeholder="🔍 Търси..."
-                                            oninput="filterBookTable()">
-                                        <button class="admin-btn small"
-                                            style="background:#3b6edc; color:white; padding:7px 12px; font-size:12px; margin-top:0;"
-                                            onclick="loadFullBook()">↺ Обнови</button>
-                                        <button class="admin-btn small"
-                                            style="background:#2e9e4f; color:white; padding:7px 12px; font-size:12px; margin-top:0;"
-                                            onclick="printFullBook()">🖨️ Печат</button>
-                                    </div>
-                                </div>
-
-                                <div id="fullBookStatus" style="font-size:13px; color:#888; margin-bottom:8px;"></div>
-
-                                <div style="overflow-x:auto; border-radius:8px; border:1px solid #eee;">
-                                    <table id="fullBookTable"
-                                        style="width:100%; border-collapse:collapse; font-size:13px; min-width:700px;">
-                                        <thead>
-                                            <tr style="background:#f4f5f9; text-align:left;">
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Апт.</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Собственик/ци</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Имейл</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Обитатели</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Предназн.</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Дата вписв.</th>
-                                                <th style="padding:10px 12px; font-weight:700; color:#444; border-bottom:2px solid #e0e4ec;">Домашни</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody id="fullBookBody">
-                                            <tr>
-                                                <td colspan="7" style="padding:20px; text-align:center; color:#aaa;">Натиснете „↺ Обнови" за зареждане</td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-                                </div>
-
-                                <p style="font-size:11px; color:#aaa; margin-top:10px; text-align:right;">
-                                    Данните отразяват текущото състояние на лист „КНИГА_ОБИТАТЕЛИ" в MASTER таблицата.
-                                </p>
-                            </div>
-
                             <!-- Sub-Tab: Meeting -->
-                            <div id="zub-z-meeting" class="zues-sub-panel" style="display:none;">
+                            <div id="zub-z-meeting" class="zues-sub-panel">
                                 <h4 class="admin-subtitle">🤝 Общо събрание</h4>
                                 <div style="background: #fdfdfd; padding: 12px; border: 1px solid #eee; border-radius: 8px;">
                                     <label class="admin-label">Вид на решението (определя кворума)</label>
@@ -1864,7 +1772,8 @@
                             <div id="zub-z-docs" class="zues-sub-panel" style="display:none;">
                                 <h4 class="admin-subtitle">📄 Генериране на документи</h4>
                                 <div style="padding:10px; background: rgba(0,0,0,0.02); border-radius:8px;">
-                                    <p style="font-size: 12px; color: #666; margin-bottom: 10px;">Изберете апартамент за декларация за вписване (Чл. 7, ал. 3).</p>
+                                    <p style="font-size: 12px; color: #666; margin-bottom: 8px;">Изберете апартамент за генериране на бланка за декларация за вписване в книгата на етажната собственост (Чл. 7, ал. 3 ЗУЕС).</p>
+                                    <p style="font-size: 11px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; margin-bottom: 10px;">ℹ️ Книгата на етажната собственост по чл. 7 от ЗУЕС се води и съхранява локално от управителя. Декларацията се генерира изцяло локално в браузъра, без изпращане или съхранение на лични данни на сървърите на платформата.</p>
                                     <select id="docAptSelect" class="admin-input"></select>
                                     <button class="admin-btn blue" style="width:100%; margin-top:10px;" onclick="printOwnerDeclaration()">🖨️ Генерирай Декларация</button>
                                 </div>
