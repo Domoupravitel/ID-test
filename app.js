@@ -558,18 +558,26 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
         const pubGen = Number(m.publishedMutationGeneration);
         const pubEpoch = Number(m.publishedFinancialEpoch);
         const parts = m.parts || {};
+        const cacheMatchesVersion = Boolean(
+            cached &&
+            cached.routeKey === routeKey &&
+            cached.publishedGeneration === pubGen &&
+            cached.publishedEpoch === pubEpoch &&
+            cached.manifest &&
+            cached.manifest.bundleFingerprint === m.bundleFingerprint
+        );
 
         const reqs = [];
         const keys = [];
-        if (needDashboard && parts.buildingDashboard) {
+        if (needDashboard && parts.buildingDashboard && !(cacheMatchesVersion && cached.dashboard)) {
             keys.push({ kind: 'dashboard', id: parts.buildingDashboard });
             reqs.push(fastGetPublicDoc_('buildingDashboardSummaryV1', parts.buildingDashboard, routeKey));
         }
-        if (needExternalSummary && parts.externalUnitsSummary) {
+        if (needExternalSummary && parts.externalUnitsSummary && !(cacheMatchesVersion && cached.externalUnitsSummary)) {
             keys.push({ kind: 'extSum', id: parts.externalUnitsSummary });
             reqs.push(fastGetPublicDoc_('externalUnitsSummaryV1', parts.externalUnitsSummary, routeKey));
         }
-        if (needExternalRows && parts.externalUnitsPeriodRows && typeof parts.externalUnitsPeriodRows === 'object') {
+        if (needExternalRows && parts.externalUnitsPeriodRows && typeof parts.externalUnitsPeriodRows === 'object' && !(cacheMatchesVersion && cached.externalUnitsPeriodRows)) {
             const years = Object.keys(parts.externalUnitsPeriodRows).sort();
             for (let i = 0; i < years.length; i++) {
                 const yr = years[i];
@@ -579,9 +587,9 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
                 reqs.push(fastGetPublicDoc_('externalUnitsPeriodRowsV1', docId, routeKey));
             }
         }
-        if (!reqs.length) return null;
+        if (!reqs.length && !cacheMatchesVersion) return null;
 
-        const snaps = await Promise.all(reqs);
+        const snaps = reqs.length ? await Promise.all(reqs) : [];
         let dashPayload = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch) ? cached.dashboard : null;
         let extSumPayload = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch) ? cached.externalUnitsSummary : null;
         let extRowsByYear = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch && cached.externalUnitsPeriodRows)
@@ -6911,14 +6919,19 @@ function switchAdminTab(tab) {
     if (tab === 'incomes') {
         const periodField = document.getElementById("v2IncomePeriod");
         if (periodField) {
-            const now = new Date();
-            periodField.value = String(now.getMonth() + 1).padStart(2, '0') + "." + now.getFullYear();
+            if (typeof getActiveSofiaPeriod === 'function') {
+                periodField.value = getActiveSofiaPeriod();
+            } else {
+                const now = new Date();
+                periodField.value = String(now.getMonth() + 1).padStart(2, '0') + "." + now.getFullYear();
+            }
         }
         if (typeof loadIncomesV2 === 'function') loadIncomesV2();
         if (typeof loadExternalPayers === 'function') loadExternalPayers();
         if (typeof loadExternalUnitsData === 'function') loadExternalUnitsData(true);
         if (typeof loadCreditLiabilitiesRegister === 'function') loadCreditLiabilitiesRegister();
         if (typeof updateCreditCategoryAvailability === 'function') updateCreditCategoryAvailability();
+        if (typeof v2LoadPaymentDue === 'function') v2LoadPaymentDue();
     }
     if (tab === 'distribution') {
         if (typeof loadDistributionsV2 === 'function') loadDistributionsV2();
@@ -7043,140 +7056,230 @@ window.v2HandleExtUnitChange = function() {
 };
 
 
+let _v2PaymentDueRequestSeq = 0;
+
 window.v2LoadPaymentDue = async function(operationContext) {
     const requestContext = operationContext ? null : captureRouteRequestContext();
     if (operationContext) assertFinancialOperationContextCurrent(operationContext);
     const operationRouteKey = operationContext ? operationContext.routeKey : currentRouteKey;
-    const apt = document.getElementById("v2IncomeApt").value;
-    const period = document.getElementById("v2IncomePeriod").value;
+    const aptEl = document.getElementById("v2IncomeApt");
+    const periodEl = document.getElementById("v2IncomePeriod");
     const catSel = document.getElementById("v2IncomeCategory");
-    const category = catSel ? catSel.value : "";
+    const extSel = document.getElementById("v2IncomeExtUnit");
     const lbl = document.getElementById("v2IncomeCurrentBal");
-    const refreshSelection = Object.freeze({ apt: apt, period: period, category: category });
-    
+
     if (!lbl) return;
 
-    if (apt === "EXTERNAL_UNIT" || apt === "EXTERNAL") {
-        const extSel = document.getElementById("v2IncomeExtUnit");
-        const extUnitId = (apt === "EXTERNAL_UNIT" && extSel) ? extSel.value : "";
-        if (extUnitId && typeof renderExternalUnitPaymentDueBadge_ === 'function') {
-            renderExternalUnitPaymentDueBadge_(extUnitId, category, lbl);
-            return;
-        }
-        lbl.innerHTML = "";
-        lbl.className = "charge-current";
-        return;
-    }
-    
-    // Външен източник няма салдо/задължения към входа
-    if (!apt || apt === "EXTERNAL" || apt === "EXTERNAL_UNIT" || !window.fb || !window.db) {
-        lbl.innerHTML = "";
-        lbl.className = "charge-current";
-        return;
-    }
+    const apt = aptEl ? String(aptEl.value || "") : "";
+    const activePeriod = (periodEl && periodEl.value)
+        ? String(periodEl.value).trim()
+        : (typeof getActiveSofiaPeriod === 'function' ? getActiveSofiaPeriod() : "");
+    if (periodEl && !periodEl.value && activePeriod) periodEl.value = activePeriod;
+    const category = catSel ? String(catSel.value || "") : "";
+    const extUnitId = (apt === "EXTERNAL_UNIT" && extSel) ? String(extSel.value || "") : "";
 
-    const assertRefreshContextCurrent = function(cause) {
+    const mySeq = ++_v2PaymentDueRequestSeq;
+    const refreshSelection = Object.freeze({
+        routeKey: operationRouteKey,
+        apt: apt,
+        extUnitId: extUnitId,
+        period: activePeriod,
+        category: category
+    });
+
+    const assertSelectionCurrent = function(cause) {
+        if (mySeq !== _v2PaymentDueRequestSeq) {
+            const err = new Error("Stale payment context request (superseded)");
+            err.staleRouteResponse = true;
+            if (cause) err.cause = cause;
+            throw err;
+        }
+        const curApt = document.getElementById("v2IncomeApt") ? String(document.getElementById("v2IncomeApt").value || "") : "";
+        const curExt = document.getElementById("v2IncomeExtUnit") ? String(document.getElementById("v2IncomeExtUnit").value || "") : "";
+        const curCat = document.getElementById("v2IncomeCategory") ? String(document.getElementById("v2IncomeCategory").value || "") : "";
+        const curPeriod = document.getElementById("v2IncomePeriod") ? String(document.getElementById("v2IncomePeriod").value || "").trim() : "";
+        if (currentRouteKey !== refreshSelection.routeKey ||
+            curApt !== refreshSelection.apt ||
+            curCat !== refreshSelection.category ||
+            (refreshSelection.apt === "EXTERNAL_UNIT" && curExt !== refreshSelection.extUnitId) ||
+            (refreshSelection.period && curPeriod && curPeriod !== refreshSelection.period)) {
+            const err = new Error("Stale payment context selection");
+            err.staleRouteResponse = true;
+            if (cause) err.cause = cause;
+            throw err;
+        }
         if (operationContext) {
             assertFinancialOperationContextCurrent(operationContext, cause);
-            const currentCategory = document.getElementById("v2IncomeCategory");
-            if (document.getElementById("v2IncomeApt").value !== refreshSelection.apt ||
-                document.getElementById("v2IncomePeriod").value !== refreshSelection.period ||
-                (currentCategory ? currentCategory.value : "") !== refreshSelection.category) {
-                const error = new Error("Stale financial dependent refresh");
-                error.staleRouteResponse = true;
-                if (cause) error.cause = cause;
-                throw error;
-            }
             return operationContext;
         }
         if (cause) return reconcileRouteRequestContext(requestContext, cause);
         return throwIfStaleRouteRequestContext(requestContext);
     };
-    const currency = sessionStorage.getItem("currency_" + operationRouteKey) || "лв.";
 
-    // За категория "Кредит" показваме кредитния остатък на апартамента
-    // (отделен паралелен регистър), НЕ обичайния оперативен баланс.
-    if (category === "Кредит") {
-        lbl.innerHTML = '<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>';
-        lbl.className = "charge-current loading";
-        try {
-            const { routeDoc, getDoc } = window.fb;
-            const db = window.db;
-            const ref = routeDoc(db, "creditLiabilitiesV2", operationRouteKey + "_" + apt, operationRouteKey);
-            const snap = await getDoc(ref);
-            assertRefreshContextCurrent();
+    const renderUnavailable = function(msg) {
+        lbl.className = "charge-current";
+        lbl.innerHTML = `<span style="color:#b45309;">(${msg || "данните за платено и салдо са временно недостъпни"})</span>`;
+    };
+
+    const currency = sessionStorage.getItem("currency_" + operationRouteKey) || "EUR";
+
+    // Външен източник няма салдо/задължения към входа; празен избор изчиства етикета
+    if (!apt || apt === "EXTERNAL") {
+        lbl.innerHTML = "";
+        lbl.className = "charge-current";
+        return;
+    }
+
+    // Самостоятелни обекти (СО): четем от материализираната справка (externalUnitsSummaryV1 / periodRows)
+    if (apt === "EXTERNAL_UNIT") {
+        if (!extUnitId) {
+            lbl.innerHTML = "";
+            lbl.className = "charge-current";
+            return;
+        }
+        let stmts = Array.isArray(window._cachedExternalUnitStatements) ? window._cachedExternalUnitStatements : null;
+        if (!stmts || !stmts.find(s => s.unitId === extUnitId)) {
+            lbl.className = "charge-current loading";
+            lbl.innerHTML = '(зареждане<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>)';
+            try {
+                if (typeof loadExternalUnitsData === 'function') {
+                    await loadExternalUnitsData(false);
+                }
+                assertSelectionCurrent();
+                stmts = Array.isArray(window._cachedExternalUnitStatements) ? window._cachedExternalUnitStatements : null;
+            } catch (e) {
+                if (isStaleRouteRequestError(e)) return;
+                renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+                return;
+            }
+        }
+        if (typeof renderExternalUnitPaymentDueBadge_ === 'function') {
+            const rendered = renderExternalUnitPaymentDueBadge_(extUnitId, category, lbl, activePeriod, currency);
+            if (!rendered) {
+                renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+            }
+            return;
+        }
+        renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+        return;
+    }
+
+    // Апартамент: гарантираме инициализиран Firebase SDK (без да губим контекста при ранен клик)
+    lbl.className = "charge-current loading";
+    lbl.innerHTML = '(зареждане<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>)';
+
+    try {
+        if ((!window.fb || !window.db) && typeof window.ensureFirebaseSdk_ === 'function') {
+            await window.ensureFirebaseSdk_();
+            assertSelectionCurrent();
+        }
+        if (!window.fb || !window.db) {
+            renderUnavailable();
+            return;
+        }
+        const { collection, getDocs, query, where } = window.fb;
+        const db = window.db;
+
+        // Категория "Кредит": четем от паралелния регистър creditLiabilitiesV2 чрез rule-compliant query
+        // (избягва PERMISSION_DENIED при несъществуващ документ за апартамент без кредит).
+        if (category === "Кредит") {
+            const qCredit = query(
+                collection(db, "creditLiabilitiesV2"),
+                where("routeKey", "==", operationRouteKey),
+                where("apt", "==", apt)
+            );
+            const snap = await getDocs(qCredit);
+            assertSelectionCurrent();
             let original = 0, remaining = 0;
-            if (snap.exists()) {
-                original = parseFloat(snap.data().original) || 0;
-                remaining = parseFloat(snap.data().remaining) || 0;
+            let matched = null;
+            snap.forEach(d => {
+                const data = d.data() || {};
+                if (data.routeKey === operationRouteKey && data.apt === apt) matched = data;
+            });
+            if (matched) {
+                original = Number(matched.original);
+                remaining = Number(matched.remaining);
+                if (!Number.isFinite(original) || !Number.isFinite(remaining)) {
+                    renderUnavailable("данните за кредитно салдо са временно недостъпни");
+                    return;
+                }
             }
             const paid = Math.max(0, original - remaining);
             const colorClass = remaining > 0 ? "value-red" : "value-green";
             lbl.className = "charge-current";
             lbl.innerHTML = `(платено <span class="value-green">${paid.toFixed(2)} ${currency}</span>, салдо по кредит <span class="${colorClass}">${remaining.toFixed(2)} ${currency}</span>)`;
-        } catch (e) {
-            if (isStaleRouteRequestError(e)) return;
-            try {
-                assertRefreshContextCurrent(e);
-            } catch (contextError) {
-                if (isStaleRouteRequestError(contextError)) return;
-                throw contextError;
-            }
-            lbl.className = "charge-current";
-            lbl.innerText = "";
+            return;
         }
-        return;
-    }
 
-    if (!period) {
-        lbl.innerHTML = "";
+        if (!activePeriod) {
+            renderUnavailable("липсва активен финансов период");
+            return;
+        }
+
+        // Авторитетни материализирани данни за апартамент (rule-compliant equality queries,
+        // идентични на loadApartmentFromFirebase — НЕ хвърлят PERMISSION_DENIED при нов период без документ
+        // и никога не включват PENDING/PREPARED плащания).
+        const qApt = query(
+            collection(db, "apartments"),
+            where("buildingId", "==", operationRouteKey),
+            where("apartmentId", "==", apt)
+        );
+        const qPeriods = query(
+            collection(db, "monthlyReports"),
+            where("buildingId", "==", operationRouteKey),
+            where("apartmentId", "==", apt)
+        );
+
+        const [aptSnap, periodsSnap] = await Promise.all([getDocs(qApt), getDocs(qPeriods)]);
+        assertSelectionCurrent();
+
+        let aptData = null;
+        aptSnap.forEach(d => {
+            const data = d.data() || {};
+            if (data.buildingId === operationRouteKey && data.apartmentId === apt) {
+                aptData = data;
+            }
+        });
+
+        if (!aptData || aptData.balance === undefined || aptData.balance === null || !Number.isFinite(Number(aptData.balance))) {
+            renderUnavailable();
+            return;
+        }
+
+        const bal = Number(aptData.balance);
+        const colorClass = bal > 0 ? "value-red" : "value-green";
+
+        let periodDoc = null;
+        periodsSnap.forEach(d => {
+            const data = d.data() || {};
+            if (data.buildingId !== operationRouteKey || data.apartmentId !== apt) return;
+            const docPeriod = String(data.periodId || data.period || "").trim();
+            if (docPeriod === activePeriod) {
+                periodDoc = data;
+            }
+        });
+
+        const rawPaid = periodDoc
+            ? (periodDoc.receivedPaid ?? periodDoc.totalPaid ?? periodDoc.paid ?? 0)
+            : 0;
+        const paid = Number(rawPaid);
+        if (!Number.isFinite(paid)) {
+            renderUnavailable();
+            return;
+        }
+
         lbl.className = "charge-current";
-        return;
-    }
-    
-    lbl.innerHTML = '<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>';
-    lbl.className = "charge-current loading";
-    
-    try {
-        const { routeDoc, getDoc } = window.fb;
-        const db = window.db;
-        
-        // Взимане на данни от V1 колекциите
-        const docId = operationRouteKey + "_" + apt + "_" + period;
-        const docRef = routeDoc(db, "monthlyReports", docId, operationRouteKey);
-        const aptDocRef = routeDoc(db, "apartments", operationRouteKey + "_" + apt, operationRouteKey);
-        
-        const [snap, aptSnap] = await Promise.all([getDoc(docRef), getDoc(aptDocRef)]);
-        assertRefreshContextCurrent();
-        
-        let balanceStr = "";
-        
-        if (aptSnap.exists()) {
-            const aptData = aptSnap.data();
-            const bal = Number(aptData.balance || 0);
-            const colorClass = bal > 0 ? "value-red" : "value-green";
-            balanceStr = `, салдо <span class="${colorClass}">${bal.toFixed(2)} ${currency}</span>`;
-        }
-        
-        if (snap.exists()) {
-            const data = snap.data();
-            const paid = Number(data.receivedPaid ?? data.totalPaid ?? data.paid ?? 0); // MAINTENANCE_RECEIPT_UI
-            lbl.className = "charge-current";
-            lbl.innerHTML = `(платено <span class="value-green">${paid.toFixed(2)} ${currency}</span>${balanceStr})`;
-        } else {
-            lbl.className = "charge-current";
-            lbl.innerHTML = `(платено 0.00 ${currency}${balanceStr})`;
-        }
+        lbl.innerHTML = `(платено <span class="value-green">${paid.toFixed(2)} ${currency}</span>, салдо <span class="${colorClass}">${bal.toFixed(2)} ${currency}</span>)`;
     } catch (e) {
         if (isStaleRouteRequestError(e)) return;
         try {
-            assertRefreshContextCurrent(e);
+            assertSelectionCurrent(e);
         } catch (contextError) {
             if (isStaleRouteRequestError(contextError)) return;
-            throw contextError;
         }
-        lbl.className = "charge-current";
-        lbl.innerText = "";
+        renderUnavailable(category === "Кредит"
+            ? "данните за кредитно салдо са временно недостъпни"
+            : "данните за платено и салдо са временно недостъпни");
     }
 };
 
@@ -7910,11 +8013,12 @@ window.submitIncomeV2 = async function() {
                 feedbackEl.textContent = conf.message;
             }
             showToast(conf.toast, conf.toastType, 4000);
+            if (typeof invalidateV2DistMaterializedCache_ === 'function') invalidateV2DistMaterializedCache_();
             if (typeof loadExternalUnitsData === 'function') await loadExternalUnitsData(true);
             await loadIncomesV2(operationContext);
             await v2LoadPaymentDue(operationContext);
             if (typeof loadDashboardData === 'function') Promise.resolve(loadDashboardData()).catch(() => {});
-            if (typeof updateV2DistAvailableSum === 'function') await updateV2DistAvailableSum();
+            if (typeof updateV2DistAvailableSum === 'function') await updateV2DistAvailableSum({ forceRefresh: true });
         };
 
         try {
@@ -8217,6 +8321,7 @@ window.submitIncomeV2 = async function() {
             v2HandleAptChange();
         }
 
+        if (typeof invalidateV2DistMaterializedCache_ === 'function') invalidateV2DistMaterializedCache_();
         await loadIncomesV2(operationContext);
         assertFinancialOperationContextCurrent(operationContext);
         showToast(incomeSuccessMessage, editId ? "success" : "neutral", editId ? undefined : 3000);
@@ -8314,6 +8419,7 @@ window.deleteIncomeV2 = async function(id) {
             assertFinancialOperationContextCurrent(operationContext);
             assertSuccessfulApiResult(delRes, "Изтриването на прихода");
         }
+        if (typeof invalidateV2DistMaterializedCache_ === 'function') invalidateV2DistMaterializedCache_();
         showToast("Приходът е изтрит.", "success");
         await loadIncomesV2(operationContext);
         assertFinancialOperationContextCurrent(operationContext);
@@ -8917,6 +9023,18 @@ window.loadExternalPayers = async function(operationContext) {
 // ==============================================
 
 window._cachedV2DistBalancesByCatCents = {};
+window._v2DistSnapshot = null;
+let _v2DistLoadSeq = 0;
+
+function invalidateV2DistMaterializedCache_() {
+    window._finMatCache_ = null;
+    window._v2DistSnapshot = null;
+}
+window.invalidateV2DistMaterializedCache_ = invalidateV2DistMaterializedCache_;
+
+function getV2DistSubmitButton_() {
+    return document.getElementById("v2SubmitDistBtn") || document.getElementById("v2DistSubmitBtn");
+}
 
 function getSelectedV2DistCategories_() {
     const cbs = document.querySelectorAll('#v2DistCategoryList .v2-dist-cat-cb:checked');
@@ -8927,21 +9045,24 @@ function getSelectedV2DistCategories_() {
     return (sel && sel.value) ? [sel.value] : [];
 }
 
-window.onV2DistCategoriesChanged = function() {
-    const selected = getSelectedV2DistCategories_();
-    const sel = document.getElementById("v2DistCategory");
-    if (sel) {
-        sel.value = selected.length === 1 ? selected[0] : (selected.length > 1 ? selected[0] : "");
-    }
-    updateV2DistAvailableSum();
-};
-
-function updateV2DistCategoryListBadges_(balancesMap, cur) {
+function updateV2DistCategoryListBadges_(balancesMap, cur, state) {
     const currency = cur || sessionStorage.getItem("currency_" + currentRouteKey) || "EUR";
     document.querySelectorAll('#v2DistCategoryList .v2-dist-cat-avail').forEach(el => {
         const cat = el.getAttribute('data-avail-for');
         if (!cat) return;
-        const cents = balancesMap && Number.isFinite(balancesMap[cat]) ? balancesMap[cat] : 0;
+        if (state === 'loading') {
+            el.textContent = '…';
+            el.style.color = '#64748b';
+            el.style.fontWeight = '500';
+            return;
+        }
+        if (state !== 'authoritative' || !balancesMap || !Number.isFinite(balancesMap[cat])) {
+            el.textContent = '—';
+            el.style.color = '#b45309';
+            el.style.fontWeight = '600';
+            return;
+        }
+        const cents = balancesMap[cat];
         const eur = (cents / 100).toFixed(2);
         el.textContent = `${eur} ${currency}`;
         el.style.color = cents > 0 ? '#16a34a' : '#64748b';
@@ -8949,7 +9070,7 @@ function updateV2DistCategoryListBadges_(balancesMap, cur) {
     });
 }
 
-window.updateV2DistAvailableSum = async function() {
+function renderV2DistSelectionUi_() {
     const selectedCats = getSelectedV2DistCategories_();
     const selEl = document.getElementById("v2DistCategory");
     if (selectedCats.length === 1 && selectedCats[0] === 'maintenance') {
@@ -8959,8 +9080,6 @@ window.updateV2DistAvailableSum = async function() {
     }
 
     const lbl = document.getElementById("lbl-v2DistAmount");
-    if (!lbl) return;
-
     const hasCredit = selectedCats.includes("Кредит");
     const balanceLabel = document.getElementById("v2DistTypeBalanceLabel");
     const creditNote = document.getElementById("v2DistCreditNote");
@@ -8977,137 +9096,222 @@ window.updateV2DistAvailableSum = async function() {
         }
     }
 
-    const cur = sessionStorage.getItem("currency_" + currentRouteKey) || "EUR";
+    const snap = window._v2DistSnapshot;
+    const cur = (snap && snap.currency) || sessionStorage.getItem("currency_" + currentRouteKey) || "EUR";
+    const submitBtn = getV2DistSubmitButton_();
+
+    if (!snap || snap.routeKey !== currentRouteKey) {
+        if (submitBtn) submitBtn.disabled = true;
+        return false;
+    }
+
+    const isMaintOnly = selectedCats.length === 1 && selectedCats[0] === 'maintenance';
+    const maintValid = Boolean(
+        snap.isCurrent &&
+        snap.maintenanceBalance &&
+        snap.maintenanceBalance.active === true &&
+        Number.isSafeInteger(snap.maintenanceBalance.availableCents)
+    );
+    const generalValid = Boolean(snap.isCurrent && snap.authoritative);
+
+    if (isMaintOnly) {
+        window._v2DistBalanceAuthoritative = maintValid;
+        if (submitBtn) submitBtn.disabled = !maintValid;
+        if (lbl) {
+            if (maintValid) {
+                lbl.textContent = `Сума за разпределяне (Налични: ${(snap.maintenanceBalance.availableCents / 100).toFixed(2)} ${cur})`;
+            } else {
+                const reasonText = snap.incompleteReason ? ` [${snap.incompleteReason}]` : '';
+                lbl.innerHTML = `Сума за разпределяне <span style="color:#b45309; font-size:12px;">(Фонд Поддръжка: непотвърдена наличност${reasonText} — разпределянето е блокирано)</span>`;
+            }
+        }
+        if (typeof maintenanceRenderPending_ === 'function') maintenanceRenderPending_();
+        if (submitBtn && !maintValid) submitBtn.disabled = true;
+        return true;
+    }
+
+    window._v2DistBalanceAuthoritative = generalValid;
+    if (submitBtn) submitBtn.disabled = !generalValid;
+
+    if (!lbl) return true;
+    if (!generalValid) {
+        const reasonText = snap.incompleteReason ? ` (${snap.incompleteReason})` : '';
+        lbl.innerHTML = `Сума за разпределяне <span style="color:#b45309; font-size:12px;">(Непотвърдени/неактуални наличности${reasonText} — разпределянето е блокирано)</span>`;
+        return true;
+    }
+    if (selectedCats.length === 0) {
+        lbl.innerHTML = 'Сума за разпределяне <span style="color:#64748b; font-size:12px;">(Изберете категория/и)</span>';
+        return true;
+    }
+    const totalSelectedCents = selectedCats.reduce((acc, c) => acc + (snap.balancesCents[c] || 0), 0);
+    const totalSelectedEur = (totalSelectedCents / 100).toFixed(2);
+    lbl.innerHTML = `Сума за разпределяне <span style="color:#16a34a; font-size:12px;">(Налични по избраните (${selectedCats.length}): ${totalSelectedEur} ${cur})</span>`;
+    return true;
+}
+
+window.onV2DistCategoriesChanged = function() {
+    const selected = getSelectedV2DistCategories_();
+    const sel = document.getElementById("v2DistCategory");
+    if (sel) {
+        sel.value = selected.length === 1 ? selected[0] : (selected.length > 1 ? selected[0] : "");
+    }
+    // AF-02: Zero-HTTP instant UI recomputation when version-bound snapshot is already loaded!
+    if (window._v2DistSnapshot && window._v2DistSnapshot.routeKey === currentRouteKey) {
+        renderV2DistSelectionUi_();
+        return;
+    }
+    updateV2DistAvailableSum();
+};
+
+window.updateV2DistAvailableSum = async function(opts) {
+    const options = (opts && typeof opts === 'object') ? opts : { forceRefresh: Boolean(opts) };
+    const routeKey = currentRouteKey;
+    const lbl = document.getElementById("lbl-v2DistAmount");
+    if (!lbl || !routeKey) return;
+
+    const mySeq = ++_v2DistLoadSeq;
+    const cur = sessionStorage.getItem("currency_" + routeKey) || "EUR";
+    const submitBtn = getV2DistSubmitButton_();
+    if (submitBtn) submitBtn.disabled = true;
+
+    const hasSameRouteSnap = Boolean(window._v2DistSnapshot && window._v2DistSnapshot.routeKey === routeKey);
+    if (!hasSameRouteSnap || options.forceRefresh) {
+        updateV2DistCategoryListBadges_(null, cur, 'loading');
+        lbl.innerHTML = 'Сума за разпределяне <span style="color:#64748b; font-size:12px;">(Зареждане на потвърдените наличности…)</span>';
+    }
+
+    const allCategories = [
+        "РУП — надбавка чл. 51, ал. 5",
+        "Наем",
+        "Средства от бюджетни институции",
+        "Кредит",
+        "ВЕИ на ЕС",
+        "Дарения",
+        "Други",
+        "Фонд ремонт",
+        "maintenance"
+    ];
 
     try {
+        // AF-02: Strictly READ-ONLY materialized financial bundle read (ZERO GAS recompute, ZERO history scans, ZERO writes!)
+        // In normal ACTIVE mode reads directly from financialManifestV1 + buildingDashboardSummaryV1 (~150-400ms).
+        // In SOFT_BLOCKED Admin Grace mode routes through PIN-gated POST getAdminFinancialBundleV1 (0 recalculation).
+        if (typeof readFinancialManifestBundleV2_ !== 'function') {
+            throw new Error('MATERIALIZED_READER_UNAVAILABLE');
+        }
+        const bundle = await readFinancialManifestBundleV2_(routeKey, {
+            dashboard: true,
+            externalSummary: false,
+            externalRows: false,
+            forceRefresh: Boolean(options.forceRefresh)
+        });
+        if (mySeq !== _v2DistLoadSeq || currentRouteKey !== routeKey) return;
+
+        const m = bundle && bundle.manifest;
+        const dash = bundle && bundle.dashboard;
+        const mb = (bundle && bundle.maintenanceBalance) || (dash && dash.maintenanceBalance) || null;
+        const freshness = m ? String(m.freshnessStatus || 'UNVERIFIED') : 'MISSING_MANIFEST';
+        const genAligned = Boolean(
+            m &&
+            Number(m.publishedMutationGeneration) === Number(m.latestMutationGeneration) &&
+            Number(m.publishedFinancialEpoch) === Number(m.latestAuthoritativeEpoch)
+        );
+        const isCurrent = Boolean(bundle && m && freshness === 'CURRENT' && genAligned);
+
+        const distBal = dash && dash.distributableBalances;
+        const distValid = Boolean(
+            isCurrent &&
+            distBal &&
+            distBal.authoritative === true &&
+            distBal.completenessStatus === 'COMPLETE' &&
+            Array.isArray(distBal.categories) &&
+            distBal.categories.length > 0
+        );
+
         const balancesCents = {};
-        const allCategories = [
-            "РУП — надбавка чл. 51, ал. 5",
-            "Наем",
-            "Средства от бюджетни институции",
-            "Кредит",
-            "ВЕИ на ЕС",
-            "Дарения",
-            "Други",
-            "Фонд ремонт",
-            "maintenance"
-        ];
-        allCategories.forEach(c => { balancesCents[c] = 0; });
-
-        // 1. Server authoritative balances (includes СО payments, Paid Apartment ART51 surcharges, Rent mapping, Repair Fund, Maintenance)
-        let serverBalancesAuthoritative = false;
-        let serverIncompleteReason = '';
-        try {
-            const srvRes = await apiCall('getDistributableBalancesV2', { routeKey: currentRouteKey });
-            if (srvRes && srvRes.success && Array.isArray(srvRes.categories)) {
-                serverBalancesAuthoritative = (srvRes.authoritative !== false && srvRes.completenessStatus !== 'UNVERIFIED');
-                if (!serverBalancesAuthoritative) {
-                    serverIncompleteReason = Array.isArray(srvRes.incompleteSources) ? srvRes.incompleteSources.join(', ') : 'UNVERIFIED';
+        if (distValid) {
+            allCategories.forEach(c => { balancesCents[c] = 0; });
+            distBal.categories.forEach(item => {
+                const catKey = item && (item.key || item.category);
+                if (catKey && Number.isFinite(item.availableCents)) {
+                    balancesCents[catKey] = Math.max(0, Math.round(item.availableCents));
                 }
-                srvRes.categories.forEach(item => {
-                    const catKey = item && (item.key || item.category);
-                    if (catKey && Number.isFinite(item.availableCents)) {
-                        balancesCents[catKey] = Math.max(0, Math.round(item.availableCents));
-                    }
-                });
+            });
+            if (mb && mb.active === true && Number.isSafeInteger(mb.availableCents)) {
+                balancesCents['maintenance'] = Math.max(0, mb.availableCents);
             }
-        } catch (srvErr) {
-            serverIncompleteReason = (srvErr && srvErr.message) ? srvErr.message : 'SERVER_UNAVAILABLE';
-            console.warn("getDistributableBalancesV2 fallback to informational client calculation:", srvErr);
-        }
-        window._v2DistBalanceAuthoritative = serverBalancesAuthoritative;
-        window._v2DistBalanceIncompleteReason = serverIncompleteReason;
-        const distSubmitBtn = document.getElementById("v2DistSubmitBtn");
-        if (distSubmitBtn && !(selectedCats.length === 1 && selectedCats[0] === 'maintenance')) {
-            distSubmitBtn.disabled = !serverBalancesAuthoritative;
         }
 
-        // 2. Client Firestore informational fallback ONLY if server authoritative balances failed (NEVER authorizes distribution)
-        if (!serverBalancesAuthoritative && window.fb && window.fb.getDocs && window.db) {
-            const { collection, getDocs, query, where } = window.fb;
-            const db = window.db;
-            const [snapInc, snapDist, snapApts] = await Promise.all([
-                getDocs(query(collection(db, "incomesV2"), where("routeKey", "==", currentRouteKey))),
-                getDocs(query(collection(db, "distributionsV2"), where("routeKey", "==", currentRouteKey))),
-                getDocs(query(collection(db, "apartments"), where("buildingId", "==", currentRouteKey)))
-            ]);
-
-            const fbCollected = {};
-            const fbUsed = {};
-            allCategories.forEach(c => { fbCollected[c] = 0; fbUsed[c] = 0; });
-
-            snapApts.forEach(d => {
-                const v = Math.round((parseFloat(d.data().collectedTargetFund) || 0) * 100);
-                if (v > 0) fbCollected["Фонд ремонт"] += v;
-            });
-
-            snapInc.forEach(d => {
-                const rec = d.data() || {};
-                if (rec.paymentId && rec.settlementStatus && rec.settlementStatus !== 'APPLIED') return;
-                if (rec.extPaymentId) {
-                    if (rec.settlementStatus && rec.settlementStatus !== 'APPLIED' && rec.settlementStatus !== 'REVERSED') return;
-                    fbCollected["РУП — надбавка чл. 51, ал. 5"] += Number(rec.rupSurchargeCents || 0);
-                    fbCollected["Фонд ремонт"] += Number(rec.repairFundCents || 0);
-                    fbCollected["Наем"] += Number(rec.contractRentCents || 0);
-                    return;
-                }
-                const rawCat = String(rec.category || '').trim();
-                const normCat = rawCat === 'Наем на общи части' ? 'Наем' : rawCat;
-                const amtCents = Math.round((parseFloat(rec.amount) || 0) * 100);
-                if (normCat === 'Кредит') {
-                    if (rec.apt === 'EXTERNAL') fbCollected['Кредит'] += amtCents;
-                } else if (Object.prototype.hasOwnProperty.call(fbCollected, normCat)) {
-                    fbCollected[normCat] += amtCents;
-                }
-            });
-
-            snapDist.forEach(d => {
-                const dist = d.data() || {};
-                let breakdown = dist.sourceBreakdown;
-                if (typeof breakdown === 'string' && breakdown.trim()) {
-                    try { breakdown = JSON.parse(breakdown); } catch (e) { breakdown = null; }
-                }
-                if (Array.isArray(breakdown) && breakdown.length > 0) {
-                    breakdown.forEach(b => {
-                        const bCat = b.category === 'Наем на общи части' ? 'Наем' : b.category;
-                        const bCents = Number.isSafeInteger(b.amountCents) ? b.amountCents : Math.round((parseFloat(b.amount) || 0) * 100);
-                        if (Object.prototype.hasOwnProperty.call(fbUsed, bCat)) fbUsed[bCat] += bCents;
-                    });
-                } else {
-                    const dCat = dist.category === 'Наем на общи части' ? 'Наем' : dist.category;
-                    const dCents = Number.isSafeInteger(dist.amountCents) ? dist.amountCents : Math.round((parseFloat(dist.amount) || 0) * 100);
-                    if (Object.prototype.hasOwnProperty.call(fbUsed, dCat)) fbUsed[dCat] += dCents;
-                }
-            });
-
-            allCategories.forEach(c => {
-                if (c === 'maintenance') return;
-                const fbAvail = Math.max(0, fbCollected[c] - fbUsed[c]);
-                if (fbAvail > balancesCents[c] || balancesCents[c] === 0) {
-                    balancesCents[c] = fbAvail;
-                }
-            });
+        let incompleteReason = '';
+        if (!bundle || !m) {
+            incompleteReason = 'MANIFEST_UNAVAILABLE';
+        } else if (!isCurrent) {
+            incompleteReason = freshness !== 'CURRENT' ? freshness : 'GENERATION_PENDING';
+        } else if (!distBal) {
+            incompleteReason = 'DISTRIBUTABLE_BALANCES_NOT_MATERIALIZED';
+        } else if (!distValid) {
+            incompleteReason = Array.isArray(distBal.incompleteSources) && distBal.incompleteSources.length
+                ? distBal.incompleteSources.join(', ')
+                : (distBal.completenessStatus || 'UNVERIFIED');
         }
 
-        window._cachedV2DistBalancesByCatCents = balancesCents;
-        updateV2DistCategoryListBadges_(balancesCents, cur);
+        window._v2DistSnapshot = {
+            routeKey: routeKey,
+            currency: (dash && dash.currency) || cur,
+            generation: m ? Number(m.publishedMutationGeneration) : null,
+            epoch: m ? Number(m.publishedFinancialEpoch) : null,
+            bundleFingerprint: m ? (m.bundleFingerprint || null) : null,
+            freshnessStatus: freshness,
+            isCurrent: isCurrent,
+            authoritative: distValid,
+            incompleteReason: incompleteReason,
+            balancesCents: distValid ? balancesCents : null,
+            maintenanceBalance: mb
+        };
+        window._cachedV2DistBalancesByCatCents = distValid ? balancesCents : {};
+        window._v2DistBalanceAuthoritative = distValid;
+        window._v2DistBalanceIncompleteReason = incompleteReason;
 
-        if (selectedCats.length === 1 && selectedCats[0] === 'maintenance' && typeof maintenanceUpdateAvailable_ === 'function') {
-            if (await maintenanceUpdateAvailable_()) return; // MAINTENANCE_AVAILABLE
+        if (distValid) {
+            updateV2DistCategoryListBadges_(balancesCents, window._v2DistSnapshot.currency, 'authoritative');
+        } else {
+            updateV2DistCategoryListBadges_(null, window._v2DistSnapshot.currency, 'unverified');
+            // If only maintenanceBalance is verified & current while distributableBalances isn't yet materialized,
+            // show maintenance badge accurately while keeping non-maintenance badges explicitly unverified ('—').
+            if (isCurrent && mb && mb.active === true && Number.isSafeInteger(mb.availableCents)) {
+                const maintBadge = document.querySelector('#v2DistCategoryList .v2-dist-cat-avail[data-avail-for="maintenance"]');
+                if (maintBadge) {
+                    const eur = (mb.availableCents / 100).toFixed(2);
+                    maintBadge.textContent = `${eur} ${window._v2DistSnapshot.currency}`;
+                    maintBadge.style.color = mb.availableCents > 0 ? '#16a34a' : '#64748b';
+                    maintBadge.style.fontWeight = mb.availableCents > 0 ? '700' : '500';
+                }
+            }
         }
 
-        if (selectedCats.length === 0) {
-            lbl.innerHTML = 'Сума за разпределяне <span style="color:#64748b; font-size:12px;">(Изберете категория/и)</span>';
-            return;
-        }
-
-        const totalSelectedCents = selectedCats.reduce((acc, c) => acc + (balancesCents[c] || 0), 0);
-        const totalSelectedEur = (totalSelectedCents / 100).toFixed(2);
-        lbl.innerHTML = `Сума за разпределяне <span style="color:#16a34a; font-size:12px;">(Налични по избраните (${selectedCats.length}): ${totalSelectedEur} ${cur})</span>`;
+        renderV2DistSelectionUi_();
     } catch (e) {
+        if (mySeq !== _v2DistLoadSeq || currentRouteKey !== routeKey) return;
         if (isStaleRouteRequestError(e)) return;
-        console.error("Error updating available sum:", e);
-        lbl.innerHTML = 'Сума за разпределяне <span style="color:#ef4444; font-size:12px;">(Грешка)</span>';
+        console.error("Error loading materialized distributable balances:", e);
+        window._v2DistSnapshot = {
+            routeKey: routeKey,
+            currency: cur,
+            generation: null,
+            epoch: null,
+            bundleFingerprint: null,
+            freshnessStatus: 'ERROR',
+            isCurrent: false,
+            authoritative: false,
+            incompleteReason: (e && e.message) ? e.message : 'READ_ERROR',
+            balancesCents: null,
+            maintenanceBalance: null
+        };
+        window._cachedV2DistBalancesByCatCents = {};
+        window._v2DistBalanceAuthoritative = false;
+        window._v2DistBalanceIncompleteReason = window._v2DistSnapshot.incompleteReason;
+        updateV2DistCategoryListBadges_(null, cur, 'unverified');
+        renderV2DistSelectionUi_();
     }
 };
 
@@ -9119,15 +9323,16 @@ window.v2DistSelectAll = function(selectAll) {
 };
 
 window.populateDistPeriods = function() {
-    const d = new Date();
-    const currentPeriod = String(d.getMonth() + 1).padStart(2, '0') + "." + d.getFullYear();
+    const currentPeriod = (typeof getActiveSofiaPeriod === 'function')
+        ? getActiveSofiaPeriod()
+        : (function() { const d = new Date(); return String(d.getMonth() + 1).padStart(2, '0') + "." + d.getFullYear(); })();
+    const year = parseInt(currentPeriod.split('.')[1], 10) || new Date().getFullYear();
     const autoLbl = document.getElementById("v2DistAutoPeriodLabel");
     if (autoLbl) autoLbl.textContent = currentPeriod;
 
     const pEl = document.getElementById("v2DistPeriod");
     if (!pEl) return;
     if (pEl.options.length <= 1) {
-        const year = d.getFullYear();
         const monthNames = [
             "Януари", "Февруари", "Март", "Април", "Май", "Юни",
             "Юли", "Август", "Септември", "Октомври", "Ноември", "Декември"
@@ -9437,9 +9642,10 @@ window.submitDistributionV2 = async function() {
         document.getElementById("v2DistCategory").value = "";
         document.querySelectorAll('#v2DistCategoryList .v2-dist-cat-cb').forEach(cb => { cb.checked = false; });
         
+        invalidateV2DistMaterializedCache_();
         await loadDistributionsV2(operationContext);
         assertFinancialOperationContextCurrent(operationContext);
-        await updateV2DistAvailableSum();
+        await updateV2DistAvailableSum({ forceRefresh: true });
         
     } catch (e) {
         if (isStaleRouteRequestError(e)) return;
@@ -9449,7 +9655,7 @@ window.submitDistributionV2 = async function() {
     }
 
     if (isFinancialOperationContextCurrent(operationContext)) {
-        btn.disabled = false;
+        btn.disabled = (window._v2DistBalanceAuthoritative === false);
         btn.textContent = originalText;
     }
 };
@@ -9510,30 +9716,46 @@ function populateExternalUnitSelects_() {
     }
 }
 
-function renderExternalUnitPaymentDueBadge_(unitId, category, lblEl) {
-    if (!lblEl) return;
+function renderExternalUnitPaymentDueBadge_(unitId, category, lblEl, period, currency) {
+    if (!lblEl) return false;
+    const cur = currency || "EUR";
     const stmts = Array.isArray(window._cachedExternalUnitStatements) ? window._cachedExternalUnitStatements : [];
     const st = stmts.find(s => s.unitId === unitId);
     if (!st) {
-        lblEl.innerHTML = '';
-        return;
+        return false;
     }
-    const debtCents = Number(st.endingDebtCents !== undefined ? st.endingDebtCents : (st.totalDebtCents || 0));
+    const debtCents = Number(st.endingDebtCents !== undefined ? st.endingDebtCents : st.totalDebtCents);
     const advCents = Number(st.endingAdvanceCents !== undefined ? st.endingAdvanceCents : (st.totalAdvanceCents || 0));
+    if (!Number.isFinite(debtCents) || !Number.isFinite(advCents)) {
+        return false;
+    }
+    let periodPaidCents = 0;
+    const periodRows = Array.isArray(st.periods) ? st.periods : [];
+    const targetPeriod = String(period || "").trim();
+    if (targetPeriod && periodRows.length) {
+        const pRow = periodRows.find(r => String(r.period || "").trim() === targetPeriod);
+        if (pRow) {
+            if (Number.isFinite(Number(pRow.totalPaidCents))) {
+                periodPaidCents = Number(pRow.totalPaidCents);
+            } else if (pRow.components && typeof pRow.components === 'object') {
+                periodPaidCents = Object.values(pRow.components).reduce((acc, c) => acc + (Number(c && c.paidCents) || 0), 0);
+            }
+        }
+    }
+    const saldoCents = debtCents - advCents;
+    const colorClass = saldoCents > 0 ? "value-red" : "value-green";
+    const b = st.summaryByComponent || st.summaryByBucket || {};
+    const parts = [];
     if (debtCents > 0) {
-        const b = st.summaryByComponent || st.summaryByBucket || {};
-        const parts = [];
         if (b.rupBase && b.rupBase.debtCents > 0) parts.push(`Упр. и поддръжка (основа): ${(b.rupBase.debtCents / 100).toFixed(2)}`);
         if (b.rupSurcharge && b.rupSurcharge.debtCents > 0) parts.push(`Упр. и поддръжка (надбавка): ${(b.rupSurcharge.debtCents / 100).toFixed(2)}`);
         if (b.repairFund && b.repairFund.debtCents > 0) parts.push(`Фонд ремонт: ${(b.repairFund.debtCents / 100).toFixed(2)}`);
         if (b.contractRent && b.contractRent.debtCents > 0) parts.push(`Наем: ${(b.contractRent.debtCents / 100).toFixed(2)}`);
-        const detail = parts.length > 0 ? ` [${parts.join(' · ')}]` : '';
-        lblEl.innerHTML = `(Общо дължимо: <b style="color:#dc2626;">${(debtCents / 100).toFixed(2)} EUR</b>${detail})`;
-    } else if (advCents > 0) {
-        lblEl.innerHTML = `(Аванс по партида: <b style="color:#16a34a;">+${(advCents / 100).toFixed(2)} EUR</b>)`;
-    } else {
-        lblEl.innerHTML = `(Салдо по партида: <b>0.00 EUR</b>)`;
     }
+    const detail = parts.length > 0 ? ` [${parts.join(' · ')}]` : '';
+    lblEl.className = "charge-current";
+    lblEl.innerHTML = `(платено <span class="value-green">${(periodPaidCents / 100).toFixed(2)} ${cur}</span>, салдо <span class="${colorClass}">${(saldoCents / 100).toFixed(2)} ${cur}</span>${detail})`;
+    return true;
 }
 
 let _extPaymentPreviewTimer = null;

@@ -68,12 +68,41 @@ async function maintenanceRefreshSummary_() {
 async function maintenanceUpdateAvailable_() {
     if(document.getElementById('v2DistCategory').value!=='maintenance')return false;
     const context=captureFinancialOperationContext(),target=document.getElementById('lbl-v2DistAmount');
-    if(target)target.textContent='Сума за разпределяне — наличността се проверява…';
+    const submitBtn=document.getElementById('v2SubmitDistBtn')||document.getElementById('v2DistSubmitBtn');
     const balance=document.getElementById('v2DistTypeBalanceLabel'),note=document.getElementById('v2DistCreditNote');
     if(balance)balance.style.display='';if(note)note.style.display='none';
-    try{const result=await maintenanceReadBalance_(context);if(document.getElementById('v2DistCategory').value==='maintenance'&&target)target.textContent='Сума за разпределяне (Налични: '+(result.availableCents/100).toFixed(2)+' EUR)';}
-    catch(error){if(isFinancialOperationContextCurrent(context)&&document.getElementById('v2DistCategory').value==='maintenance'&&target)target.textContent='Сума за разпределяне (Налични: непотвърдени)';}
-    maintenanceRenderPending_();return true;
+    const cur=(window.currentEntranceData&&window.currentEntranceData.currency)||(typeof currentRouteKey!=='undefined'&&sessionStorage.getItem('currency_'+currentRouteKey))||'EUR';
+    // AF-02: Strictly READ-ONLY materialized balance — ZERO GAS recomputation or maintenanceSync on open!
+    try{
+        let mb=null,isCurrent=false;
+        const snap=typeof window!=='undefined'?window._v2DistSnapshot:null;
+        if(snap&&snap.routeKey===context.routeKey&&snap.isCurrent&&snap.maintenanceBalance){
+            mb=snap.maintenanceBalance;isCurrent=true;
+        }else if(typeof window!=='undefined'&&typeof window.readFinancialManifestBundleV2_==='function'){
+            if(target)target.textContent='Сума за разпределяне — зареждане на потвърдената наличност…';
+            const bundle=await window.readFinancialManifestBundleV2_(context.routeKey,{dashboard:true,externalSummary:false,externalRows:false});
+            if(!isFinancialOperationContextCurrent(context))return true;
+            const m=bundle&&bundle.manifest;
+            isCurrent=Boolean(bundle&&m&&m.freshnessStatus==='CURRENT'&&Number(m.publishedMutationGeneration)===Number(m.latestMutationGeneration)&&Number(m.publishedFinancialEpoch)===Number(m.latestAuthoritativeEpoch));
+            mb=(bundle&&bundle.maintenanceBalance)||(bundle&&bundle.dashboard&&bundle.dashboard.maintenanceBalance)||null;
+        }
+        if(document.getElementById('v2DistCategory').value!=='maintenance')return true;
+        if(isCurrent&&mb&&mb.active===true&&Number.isSafeInteger(mb.availableCents)&&mb.availableCents>=0){
+            if(target)target.textContent='Сума за разпределяне (Налични: '+(mb.availableCents/100).toFixed(2)+' '+cur+')';
+            if(submitBtn)submitBtn.disabled=false;
+        }else{
+            if(target)target.textContent='Сума за разпределяне (Налични: непотвърдени — разпределянето е блокирано)';
+            if(submitBtn)submitBtn.disabled=true;
+        }
+    }catch(error){
+        if(isFinancialOperationContextCurrent(context)&&document.getElementById('v2DistCategory').value==='maintenance'){
+            if(target)target.textContent='Сума за разпределяне (Налични: непотвърдени — разпределянето е блокирано)';
+            if(submitBtn)submitBtn.disabled=true;
+        }
+    }
+    maintenanceRenderPending_();
+    if(submitBtn&&target&&target.textContent.indexOf('непотвърдени')!==-1)submitBtn.disabled=true;
+    return true;
 }
 async function submitMaintenanceDistributionIfSelected_() {
     const context=captureFinancialOperationContext();let pending=maintenancePendingFor_(context.routeKey);
@@ -109,7 +138,10 @@ async function submitMaintenanceDistributionIfSelected_() {
         maintenanceDisplay_(Object.assign({success:true},result.balance),null);
         sessionStorage.removeItem(maintenancePendingKey_(context.routeKey));maintenancePending_.delete(context.routeKey);
         showToast('Разпределението е потвърдено.','success');
-        await maintenanceRefreshSummary_();await maintenanceUpdateAvailable_();
+        if(typeof window!=='undefined'&&typeof window.invalidateV2DistMaterializedCache_==='function')window.invalidateV2DistMaterializedCache_();
+        await maintenanceRefreshSummary_();
+        if(typeof window!=='undefined'&&typeof window.updateV2DistAvailableSum==='function')await window.updateV2DistAvailableSum({forceRefresh:true});
+        else await maintenanceUpdateAvailable_();
         if(typeof loadDistributionsV2==='function')await loadDistributionsV2(context);
     }catch(error){if(isFinancialOperationContextCurrent(context))showToast(error.message,'error');}
     finally{if(pending)pending.inFlight=false;if(isFinancialOperationContextCurrent(context))maintenanceRenderPending_();}

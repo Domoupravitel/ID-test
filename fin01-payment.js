@@ -228,7 +228,9 @@ function fin01CompleteUiConfirmation_(state, result, context) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     }
+    if (typeof invalidateV2DistMaterializedCache_ === 'function') invalidateV2DistMaterializedCache_();
     if (typeof loadIncomesV2 === 'function') Promise.resolve(loadIncomesV2(context)).catch(() => {});
+    if (typeof v2LoadPaymentDue === 'function') Promise.resolve(v2LoadPaymentDue(context)).catch(() => {});
     if (typeof loadDashboardData === 'function') Promise.resolve(loadDashboardData()).catch(() => {});
 }
 
