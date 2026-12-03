@@ -1109,13 +1109,13 @@ function formatRegisterDate(ts) {
 function formatVisibleCategory(cat) {
     if (!cat) return "";
     let s = String(cat).trim();
-    if (s === "Плащане за СО" || s === "EXT_PAYMENT") return "Плащане за самостоятелен обект";
+    if (s === "Плащане за СО" || s === "EXT_PAYMENT") return "Плащане за нежилищен самостоятелен обект";
     if (s === "РУП — надбавка чл. 51, ал. 5") return "Управление и поддръжка — надбавка по чл. 51, ал. 5";
     if (s === "РУП (основа)" || s === "РУП основа") return "Управление и поддръжка (основа)";
     if (s === "РУП (надбавка)" || s === "РУП надбавка") return "Управление и поддръжка (надбавка)";
     if (s === "РУП") return "Управление и поддръжка";
     if (s === "Наем на общи части") return "Наем";
-    s = s.replace(/Плащане за СО/g, "Плащане за самостоятелен обект");
+    s = s.replace(/Плащане за СО/g, "Плащане за нежилищен самостоятелен обект");
     s = s.replace(/РУП — надбавка чл\. 51, ал\. 5/g, "Управление и поддръжка — надбавка по чл. 51, ал. 5");
     s = s.replace(/РУП \(основа\)/g, "Управление и поддръжка (основа)");
     s = s.replace(/РУП \(надбавка\)/g, "Управление и поддръжка (надбавка)");
@@ -1128,14 +1128,14 @@ function formatVisibleCategory(cat) {
 function formatVisibleSummaryText(text) {
     if (!text) return "";
     let s = String(text);
-    s = s.replace(/Плащане за СО/g, "Плащане за самостоятелен обект");
+    s = s.replace(/Плащане за СО/g, "Плащане за нежилищен самостоятелен обект");
     s = s.replace(/РУП — надбавка чл\. 51, ал\. 5/g, "Управление и поддръжка — надбавка по чл. 51, ал. 5");
     s = s.replace(/РУП \(основа\)/g, "Управление и поддръжка (основа)");
     s = s.replace(/РУП \(надбавка\)/g, "Управление и поддръжка (надбавка)");
     s = s.replace(/РУП основа/g, "Управление и поддръжка (основа)");
     s = s.replace(/РУП надбавка/g, "Управление и поддръжка (надбавка)");
     s = s.replace(/РУП осн\./g, "Упр. и поддръжка (основа)");
-    s = s.replace(/\bСО\b/g, "Самостоятелен обект");
+    s = s.replace(/\bСО\b/g, "Нежилищен самостоятелен обект");
     return s;
 }
 
@@ -2642,7 +2642,7 @@ async function loadDashboardData() {
                 if (hasExtUnits) {
                     breakdownEl.innerHTML =
                         `Апартаменти: <b>${(aptDebtsCents / 100).toFixed(2)} ${cur}</b><br>` +
-                        `Самостоятелни обекти: <b>${(extDebtsCents / 100).toFixed(2)} ${cur}</b><br>` +
+                        `Нежилищни самостоятелни обекти: <b>${(extDebtsCents / 100).toFixed(2)} ${cur}</b><br>` +
                         `Общо за входа: <b>${(combinedDebtsCents / 100).toFixed(2)} ${cur}</b>`;
                     breakdownEl.style.display = "block";
                 } else {
@@ -3572,7 +3572,7 @@ function populateAdminDropdowns() {
     if (v2AptSel && apartmentList.length > 0 && v2AptSel.options.length <= 3) {
         v2AptSel.innerHTML = '<option value="">Избери...</option>';
         v2AptSel.appendChild(new Option("Външен източник", "EXTERNAL"));
-        v2AptSel.appendChild(new Option("Самостоятелни обекти (извън A1–AN)", "EXTERNAL_UNIT"));
+        v2AptSel.appendChild(new Option("Нежилищни самостоятелни обекти", "EXTERNAL_UNIT"));
         apartmentList.forEach(a => v2AptSel.appendChild(new Option(a, a)));
     }
 if (typeof loadCurrentCharges === 'function') loadCurrentCharges();
@@ -4412,10 +4412,21 @@ window.refreshIdealPartsTabState = async function () {
             }
         });
         const totalSum = Math.round(scaledSum) / 10000;
-        const deviation = Math.round(scaledSum - 1000000) / 10000;
+        const extIdealSum = (typeof res.externalIdealPartsSum === 'number' && Number.isFinite(res.externalIdealPartsSum))
+            ? res.externalIdealPartsSum
+            : 0;
+        const extUnitsCount = Number(res.externalUnitsCount) || 0;
+        const extScaled = Math.round(extIdealSum * 10000);
+        const combinedScaled = scaledSum + extScaled;
+        const buildingTotalSum = Math.round(combinedScaled) / 10000;
+        const deviation = Math.round(combinedScaled - 1000000) / 10000;
         const allPopulated = totalApts > 0 && popCount === totalApts;
-        const sumValid = allPopulated && Math.abs(deviation) <= 0.0001;
+        const unestRepairExt = Array.isArray(res.unestablishedExternalUnits) ? res.unestablishedExternalUnits : [];
+        const sumValid = allPopulated && unestRepairExt.length === 0 && Math.abs(combinedScaled - 1000000) <= 100;
         const devStr = (deviation > 0 ? "+" : "") + deviation.toFixed(2) + "%";
+        const extBreakdownHtml = (extUnitsCount > 0 || extIdealSum > 0)
+            ? ` (Апартаменти: <b>${totalSum.toFixed(2)}%</b> + Нежилищни самостоятелни обекти: <b>${extIdealSum.toFixed(2)}%</b> = <b>${buildingTotalSum.toFixed(2)}%</b>)`
+            : ` (<b>${buildingTotalSum.toFixed(2)}%</b>)`;
 
         if (statusBox) {
             statusBox.style.display = "block";
@@ -4423,17 +4434,17 @@ window.refreshIdealPartsTabState = async function () {
                 statusBox.style.background = "rgba(46, 125, 50, 0.1)";
                 statusBox.style.borderLeft = "4px solid #2e7d32";
                 statusBox.style.color = "inherit";
-                statusBox.innerHTML = `✅ <b>Валидни идеални части:</b> Попълнени са всички <b>${totalApts}</b> апартамента. Общ сбор: <b>${totalSum.toFixed(2)}%</b> (отклонение: 0.00%).`;
+                statusBox.innerHTML = `✅ <b>Валидни идеални части:</b> Попълнени са всички <b>${totalApts}</b> апартамента${extBreakdownHtml}. Отклонение: <b>${devStr}</b>.`;
             } else if (allPopulated && !sumValid) {
                 statusBox.style.background = "rgba(211, 47, 47, 0.12)";
                 statusBox.style.borderLeft = "4px solid #d32f2f";
                 statusBox.style.color = "#c62828";
-                statusBox.innerHTML = `⚠️ <b>Отклонение в общия сбор:</b> Попълнени са ${popCount}/${totalApts} апартамента, но общият сбор е <b>${totalSum.toFixed(2)}%</b> (отклонение <b>${devStr}</b> спрямо 100.00%). Стойностите не се нормализират автоматично — коригирайте съответните апартаменти.`;
+                statusBox.innerHTML = `⚠️ <b>Невалиден сбор на идеалните части:</b> Общият сбор на идеалните части е <b>${buildingTotalSum.toFixed(2)}%</b>${extBreakdownHtml} (отклонение <b>${devStr}</b>). Необходимият сбор е <b>100.00%</b>. Проверете въведените проценти за апартаментите и нежилищните самостоятелни обекти — не се извършва автоматична нормализация.`;
             } else {
                 statusBox.style.background = "rgba(0, 122, 255, 0.06)";
                 statusBox.style.borderLeft = "4px solid var(--primary, #007aff)";
                 statusBox.style.color = "inherit";
-                statusBox.innerHTML = `ℹ️ <b>Статус на идеалните части:</b> Въведени са <b>${popCount}</b> от <b>${totalApts}</b> апартамента (текущ сбор: <b>${totalSum.toFixed(2)}%</b>).`;
+                statusBox.innerHTML = `ℹ️ <b>Чернова (непълна база):</b> Въведени са <b>${popCount}</b> от <b>${totalApts}</b> апартамента${extBreakdownHtml}. Финансовото начисляване по идеални части е блокирано до попълване на 100.00%.`;
             }
         }
     } catch (e) {
@@ -4574,8 +4585,14 @@ window.previewBulkIdealParts = async function () {
         }
 
         const totalSum = Math.round(totalScaled) / 10000;
-        const deviation = Math.round(totalScaled - 1000000) / 10000;
-        const sumValid = Math.abs(deviation) <= 0.0001;
+        const extIdealSum = (typeof idealRes.externalIdealPartsSum === 'number' && Number.isFinite(idealRes.externalIdealPartsSum))
+            ? idealRes.externalIdealPartsSum
+            : 0;
+        const extScaled = Math.round(extIdealSum * 10000);
+        const combinedScaled = totalScaled + extScaled;
+        const buildingTotalSum = Math.round(combinedScaled) / 10000;
+        const deviation = Math.round(combinedScaled - 1000000) / 10000;
+        const sumValid = Math.abs(combinedScaled - 1000000) <= 100;
         const devStr = (deviation > 0 ? "+" : "") + deviation.toFixed(2) + "%";
         const historyBlocked = affectedHistoricalPeriods.length > 0 && changedCount > 0;
         const canSave = sumValid && !historyBlocked;
@@ -4587,6 +4604,8 @@ window.previewBulkIdealParts = async function () {
             overwrittenCount: overwrittenApartments.length,
             overwrittenApartments: overwrittenApartments,
             totalSum: totalSum,
+            externalIdealPartsSum: extIdealSum,
+            buildingTotalSum: buildingTotalSum,
             deviation: deviation,
             sumValid: sumValid,
             affectedHistoricalPeriods: affectedHistoricalPeriods,
@@ -4598,10 +4617,13 @@ window.previewBulkIdealParts = async function () {
         if (container) container.style.display = "block";
         if (summaryEl) {
             const tplDesc = templateValues.map((v, idx) => `${apts[idx]}: ${v.toFixed(2)}%`).join(", ");
+            const extSummaryLine = extIdealSum > 0
+                ? `Апартаменти: <b>${totalSum.toFixed(2)}%</b> + Нежилищни обекти: <b>${extIdealSum.toFixed(2)}%</b> = `
+                : '';
             summaryEl.innerHTML = `
                 <div><b>Общо апартаменти във входа:</b> ${totalApartments} | <b>Апартаменти на етаж:</b> ${perFloor}</div>
                 <div><b>Шаблон (Етаж 1):</b> ${tplDesc}</div>
-                <div><b>Променяни апартаменти:</b> ${changedCount} бр. | <b>Общ сбор на процентите:</b> <span style="font-weight:700; color:${sumValid ? '#2e7d32' : '#c62828'};">${totalSum.toFixed(2)}%</span> (отклонение: <b>${devStr}</b>)</div>
+                <div><b>Променяни апартаменти:</b> ${changedCount} бр. | <b>Общ сбор на процентите:</b> ${extSummaryLine}<span style="font-weight:700; color:${sumValid ? '#2e7d32' : '#c62828'};">${buildingTotalSum.toFixed(2)}%</span> (отклонение: <b>${devStr}</b>)</div>
             `;
         }
 
@@ -4619,7 +4641,7 @@ window.previewBulkIdealParts = async function () {
         if (errEl) {
             const errors = [];
             if (!sumValid) {
-                errors.push(`Отклонение от изисквания сбор (100.00%): ${devStr} (общ сбор: ${totalSum.toFixed(2)}%). Масовият запис е блокиран — не се извършва автоматична нормализация.`);
+                errors.push(`Общият сбор на идеалните части е ${buildingTotalSum.toFixed(2)}%. Необходимият сбор е 100.00%. Проверете въведените проценти за апартаментите и нежилищните самостоятелни обекти. Масовият запис е блокиран — не се извършва автоматична нормализация.`);
             }
             if (historyBlocked) {
                 errors.push(`Масовото попълване е блокирано, тъй като вече има начислени задължения, зависещи от идеалните части, в периоди: ${affectedHistoricalPeriods.join(", ")}.`);
@@ -6497,7 +6519,7 @@ window.generateReport = async function () {
                     const displayRoundingDiffCents = rec.apartmentDisplayRoundingDiffCents !== undefined
                         ? Number(rec.apartmentDisplayRoundingDiffCents)
                         : (aptRoundedCents - aptExactCents);
-                    const extMgmtTotalCents = Number(rec.externalBaseCents || 0) + Number(rec.externalSurchargeCents || 0) + Number(rec.externalRepairFundCents || 0);
+                    const extMgmtTotalCents = Number(rec.externalBaseCents || 0) + Number(rec.externalSurchargeCents || 0);
                     const totalMgmtExactCents = rec.totalMgmtReceivablesExactCents !== undefined
                         ? Number(rec.totalMgmtReceivablesExactCents)
                         : (aptExactCents + extMgmtTotalCents);
@@ -6509,14 +6531,14 @@ window.generateReport = async function () {
                         <div style="font-weight:700; margin-bottom:6px; color:#0f172a;">Разпределение и балансово равенство (в евроцентове)</div>
                         <div class="report-reconciliation-row"><span>A. Реално въведен общ разход за входа</span><strong>${fmtE(rec.grossExpenseCents)}</strong></div>
                         <div class="report-reconciliation-row"><span>B. Разпределен базов дял на апартаментите (A1–A${d.v3Summary.apartmentCount || d.apartments.length})</span><span>${fmtE(rec.apartmentBaseCents)}</span></div>
-                        <div class="report-reconciliation-row"><span>C. Разпределен базов дял на външните самостоятелни обекти</span><span>${fmtE(rec.externalBaseCents)}</span></div>
+                        <div class="report-reconciliation-row"><span>C. Разпределен базов дял на нежилищните самостоятелни обекти</span><span>${fmtE(rec.externalBaseCents)}</span></div>
                         <div class="report-reconciliation-row"><span>D1. Допълнителни начисления по чл. 51, ал. 5 ЗУЕС (апартаменти)</span><span>${fmtE(aptArt51SurchargeCents)}</span></div>
-                        <div class="report-reconciliation-row"><span>D2. Допълнителни начисления по чл. 51, ал. 5 ЗУЕС (самостоятелни обекти)</span><span>${fmtE(rec.externalSurchargeCents)}</span></div>
-                        ${rec.externalRepairFundCents ? `<div class="report-reconciliation-row"><span>Фонд ремонт (самостоятелни обекти)</span><span>${fmtE(rec.externalRepairFundCents)}</span></div>` : ''}
+                        <div class="report-reconciliation-row"><span>D2. Допълнителни начисления по чл. 51, ал. 5 ЗУЕС (нежилищни самостоятелни обекти)</span><span>${fmtE(rec.externalSurchargeCents)}</span></div>
+                        ${rec.externalRepairFundCents ? `<div class="report-reconciliation-row"><span>в т.ч. Фонд ремонт (нежилищни самостоятелни обекти)</span><span>${fmtE(rec.externalRepairFundCents)}</span></div>` : ''}
                         <div class="report-reconciliation-row"><span>Общо вземания за управление и поддръжка (точна сума MASTER + СО)</span><span>${fmtE(totalMgmtExactCents)}</span></div>
                         ${displayRoundingDiffCents !== 0 ? `<div class="report-reconciliation-row"><span>Разлика от закръгляване по индивидуални партиди (MASTER)</span><span>${fmtSigned(displayRoundingDiffCents)}</span></div>` : ''}
                         <div class="report-reconciliation-row strong"><span>Общо начислени вземания за управление и поддръжка (сбор по партиди)</span><span>${fmtE(totalMgmtByUnitCents)}</span></div>
-                        ${rentCents > 0 ? `<div class="report-reconciliation-row"><span>Договорен наем от самостоятелни обекти (отделно от разходите)</span><span>${fmtE(rentCents)}</span></div>` : ''}
+                        ${rentCents > 0 ? `<div class="report-reconciliation-row"><span>Договорен наем от нежилищни самостоятелни обекти (отделно от разходите)</span><span>${fmtE(rentCents)}</span></div>` : ''}
                     `;
                     recBox.style.display = "block";
                 } else {
@@ -6542,12 +6564,12 @@ window.generateReport = async function () {
                 d.incomesV2.forEach(inc => {
                     totalIncomesSum += Number(inc.paymentId ? inc.loanRepaymentCents / 100 : inc.amount || 0); // FIN01_TOTAL
                     if (inc.paymentId && inc.allocationSummary) inc = {...inc, category:formatVisibleSummaryText(inc.allocationSummary)}; // FIN01_UI
-                    if (inc.extPaymentId && inc.allocationSummary) inc = {...inc, category:(inc.category || 'Плащане за самостоятелен обект') + ' — ' + formatVisibleSummaryText(inc.allocationSummary)};
+                    if (inc.extPaymentId && inc.allocationSummary) inc = {...inc, category:(inc.category || 'Плащане за нежилищен самостоятелен обект') + ' — ' + formatVisibleSummaryText(inc.allocationSummary)};
                     const tr = document.createElement("tr");
                     const parsedExt = typeof parseExternalUnitTagClient_ === 'function' ? parseExternalUnitTagClient_(inc.note) : null;
                     const extUnitLabel = parsedExt
-                        ? `Външен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
-                        : (inc.extUnitId ? `Външен обект: ${inc.extUnitName || inc.extUnitId} (${inc.extUnitId})` : null);
+                        ? `Нежилищен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
+                        : (inc.extUnitId ? `Нежилищен обект: ${inc.extUnitName || inc.extUnitId} (${inc.extUnitId})` : null);
                     const payer = inc.apt === "EXTERNAL"
                         ? (extUnitLabel || "Външен източник")
                         : `Ап. ${inc.apt}`;
@@ -6641,7 +6663,7 @@ window.generateReport = async function () {
                 aptRowsHTML = `<tr><td colspan="7" style="padding: 10px; text-align: center;">Няма налични детайлни данни</td></tr>`;
             }
 
-            // Section V: Самостоятелни обекти (извън апартаментите)
+            // Section V: Нежилищни самостоятелни обекти
             let extSectionHTML = "";
             const extUnits = (d.v3Summary && Array.isArray(d.v3Summary.externalUnits)) ? d.v3Summary.externalUnits : [];
             if (extUnits.length > 0) {
@@ -6670,7 +6692,7 @@ window.generateReport = async function () {
                 extSectionHTML = `
                     <div id="monthly-report-external-units-box" style="margin-top: 26px; padding-top: 15px; border-top: 1px solid #ddd; page-break-inside: avoid;">
                         <h4 style="margin: 0 0 8px; font-size: 14px; text-transform: uppercase;">
-                            V. Самостоятелни обекти (извън апартаментите)
+                            V. Нежилищни самостоятелни обекти
                         </h4>
                         <div style="overflow-x:auto;">
                             <table style="width: 100%; font-size: 11.5px; color: #333; border-collapse: collapse;">
@@ -6792,9 +6814,21 @@ async function checkRemontEligibility() {
         let extSumDeviation = null;
         if (res && res.success && res.parts && typeof apartmentList !== 'undefined' && apartmentList.length > 0) {
             missing = apartmentList.filter(apt => res.parts[apt] === undefined || res.parts[apt] === "" || parseFloat(res.parts[apt]) <= 0);
-            extUnestablished = Array.isArray(res.unestablishedRepairExternalUnits) ? res.unestablishedRepairExternalUnits : [];
-            if (typeof res.externalIdealPartsSum === 'number' && res.externalIdealPartsSum > 0 && res.buildingSumValid === false) {
-                extSumDeviation = res;
+            extUnestablished = Array.isArray(res.unestablishedExternalUnits) ? res.unestablishedExternalUnits : [];
+            const extIdealVal = (typeof res.externalIdealPartsSum === 'number' && Number.isFinite(res.externalIdealPartsSum)) ? res.externalIdealPartsSum : 0;
+            const aptScaled = apartmentList.reduce((acc, apt) => {
+                const v = parseFloat(res.parts[apt]);
+                return acc + (Number.isFinite(v) && v > 0 ? Math.round(v * 10000) : 0);
+            }, 0);
+            const combinedScaled = aptScaled + Math.round(extIdealVal * 10000);
+            const computedBuildingTotal = Math.round(combinedScaled) / 10000;
+            const sumInvalid = (res.buildingSumValid === false) || (missing.length === 0 && Math.abs(combinedScaled - 1000000) > 100);
+            if (missing.length === 0 && sumInvalid) {
+                extSumDeviation = {
+                    totalSum: Math.round(aptScaled) / 10000,
+                    externalIdealPartsSum: extIdealVal,
+                    buildingTotalSum: (typeof res.buildingTotalSum === 'number' && Number.isFinite(res.buildingTotalSum)) ? res.buildingTotalSum : computedBuildingTotal
+                };
             }
             allHaveParts = missing.length === 0 && extUnestablished.length === 0 && !extSumDeviation;
         }
@@ -6814,9 +6848,13 @@ async function checkRemontEligibility() {
             warn.style.display = allHaveParts ? "none" : "block";
             if (!allHaveParts) {
                 if (extUnestablished.length > 0) {
-                    warn.innerHTML = `⚠️ За начисления към фонд ремонт идеалните части трябва да са установени за всички участващи обекти.<br><b>Неустановени за:</b> ${extUnestablished.join(", ")}`;
+                    warn.innerHTML = `⚠️ За начисления към фонд ремонт идеалните части трябва да са установени за всички участващи обекти.<br><b>Неустановени за:</b> ${extUnestablished.map(escapeHtmlSafe_).join(", ")}`;
                 } else if (extSumDeviation) {
-                    warn.innerHTML = `⚠️ Общият сбор на идеалните части (Апартаменти: ${Number(extSumDeviation.totalSum).toFixed(2)}% + Външни обекти: ${Number(extSumDeviation.externalIdealPartsSum).toFixed(2)}% = ${Number(extSumDeviation.buildingTotalSum).toFixed(2)}%) се отклонява от 100.00%.`;
+                    const hasExt = extSumDeviation.externalIdealPartsSum > 0;
+                    const breakdown = hasExt
+                        ? ` (Апартаменти: ${Number(extSumDeviation.totalSum).toFixed(2)}% + Нежилищни самостоятелни обекти: ${Number(extSumDeviation.externalIdealPartsSum).toFixed(2)}%)`
+                        : '';
+                    warn.innerHTML = `⚠️ Общият сбор на идеалните части е <b>${Number(extSumDeviation.buildingTotalSum).toFixed(2)}%</b>${breakdown}. Необходимият сбор е <b>100.00%</b>. Проверете въведените проценти за апартаментите и нежилищните самостоятелни обекти.`;
                 } else if (missing.length > 0 && missing.length <= 15) {
                     warn.innerHTML = `⚠️ За начисления към фонд ремонт първо въведете Ид. част (%) за <b>всички</b> апартаменти.<br><b>Липсват за:</b> ${missing.join(", ")}`;
                 } else if (missing.length > 15) {
@@ -7149,18 +7187,18 @@ window.v2LoadPaymentDue = async function(operationContext) {
                 stmts = Array.isArray(window._cachedExternalUnitStatements) ? window._cachedExternalUnitStatements : null;
             } catch (e) {
                 if (isStaleRouteRequestError(e)) return;
-                renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+                renderUnavailable("данните за нежилищния самостоятелен обект са временно недостъпни");
                 return;
             }
         }
         if (typeof renderExternalUnitPaymentDueBadge_ === 'function') {
             const rendered = renderExternalUnitPaymentDueBadge_(extUnitId, category, lbl, activePeriod, currency);
             if (!rendered) {
-                renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+                renderUnavailable("данните за нежилищния самостоятелен обект са временно недостъпни");
             }
             return;
         }
-        renderUnavailable("данните за самостоятелния обект са временно недостъпни");
+        renderUnavailable("данните за нежилищния самостоятелен обект са временно недостъпни");
         return;
     }
 
@@ -7541,15 +7579,15 @@ window.submitIncomeV2 = async function() {
 
     if (apt === "EXTERNAL_UNIT" || (apt === "EXTERNAL" && selectedExtUnitId)) {
         if (!selectedExtUnitId) {
-            showToast("Моля, изберете самостоятелен обект.", "error");
+            showToast("Моля, изберете нежилищен самостоятелен обект.", "error");
             return;
         }
         if (amount <= 0) {
-            showToast("За самостоятелен обект въведете положителна сума (за корекция използвайте Сторно в Регистър Приходи).", "error");
+            showToast("За нежилищен самостоятелен обект въведете положителна сума (за корекция използвайте Сторно в Регистър Приходи).", "error");
             return;
         }
         if (editId) {
-            showToast("Прието плащане на самостоятелен обект не се редактира. Използвайте Сторно.", "error");
+            showToast("Прието плащане на нежилищен самостоятелен обект не се редактира. Използвайте Сторно.", "error");
             return;
         }
 
@@ -8150,7 +8188,7 @@ window.submitIncomeV2 = async function() {
                     writeExtPending(null);
                     window._currentExtPaymentId = null;
                 }
-                throw new Error(errText || "Грешка при запис на плащане за самостоятелен обект.");
+                throw new Error(errText || "Грешка при запис на плащане за нежилищен самостоятелен обект.");
             }
             if (!extUnitUiSuccess_(payRes, reqPayload)) {
                 throw new Error("Отговорът от сървъра не съдържа валидна канонична разписка. Натиснете „Провери статуса“.");
@@ -8164,7 +8202,7 @@ window.submitIncomeV2 = async function() {
                     feedbackEl.setAttribute('data-ext-state', 'AMBIGUOUS_UNKNOWN');
                     feedbackEl.textContent = 'Отговорът от сървъра не е потвърден. Натиснете „Провери статуса“ преди всяка друга стъпка.';
                 }
-                showToast("Грешка при запис на плащане за самостоятелен обект: " + (extErr.message || extErr), "error");
+                showToast("Грешка при запис на плащане за нежилищен самостоятелен обект: " + (extErr.message || extErr), "error");
             }
         } finally {
             if (isFinancialOperationContextCurrent(operationContext)) {
@@ -8711,8 +8749,8 @@ window.loadIncomesV2 = async function(operationContext) {
         records.forEach(r => {
             const parsedExt = typeof parseExternalUnitTagClient_ === 'function' ? parseExternalUnitTagClient_(r.note) : null;
             const extUnitLabel = parsedExt
-                ? `Външен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
-                : (r.extUnitId ? `Външен обект: ${r.extUnitName || r.extUnitId} (${r.extUnitId})` : null);
+                ? `Нежилищен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
+                : (r.extUnitId ? `Нежилищен обект: ${r.extUnitName || r.extUnitId} (${r.extUnitId})` : null);
             const payer = r.apt === "EXTERNAL"
                 ? (extUnitLabel || "Външен източник")
                 : "Ап. " + String(r.apt !== undefined && r.apt !== null ? r.apt : "");
@@ -9698,7 +9736,7 @@ function populateExternalUnitSelects_() {
     const incSel = document.getElementById('v2IncomeExtUnit');
     if (incSel) {
         const cur = incSel.value;
-        incSel.innerHTML = '<option value="">— Изберете самостоятелен обект —</option>';
+        incSel.innerHTML = '<option value="">— Изберете нежилищен самостоятелен обект —</option>';
         units.forEach(u => {
             incSel.appendChild(new Option(`${u.unitId} — ${u.name} (${u.documentedPurpose})`, u.unitId));
         });
@@ -9896,12 +9934,14 @@ window.extUnitAccessTypeChanged = function() {
     const accessEl = document.getElementById('extUnitAccessType');
     const art51Group = document.getElementById('extUnitArt51Group');
     const art51ActiveEl = document.getElementById('extUnitArt51Active');
+    const elevPartEl = document.getElementById('extUnitElevatorPart');
     if (!accessEl || !art51Group) return;
     if (accessEl.value === 'COMMON_ENTRANCE') {
         art51Group.style.display = '';
     } else {
         art51Group.style.display = 'none';
         if (art51ActiveEl) art51ActiveEl.value = 'false';
+        if (elevPartEl) elevPartEl.value = 'false';
     }
     extUnitArt51ActiveChanged();
 };
@@ -9948,6 +9988,8 @@ window.extUnitSelectionChanged = function() {
         const cadElNew = document.getElementById('extUnitCadastre');
         if (cadElNew) cadElNew.value = '';
         document.getElementById('extUnitMgmtPart').value = 'true';
+        const elevElNew = document.getElementById('extUnitElevatorPart');
+        if (elevElNew) elevElNew.value = 'false';
         document.getElementById('extUnitOccupants').value = '1';
         document.getElementById('extUnitArt51Active').value = 'false';
         document.getElementById('extUnitMultiplier').value = '3';
@@ -9974,6 +10016,8 @@ window.extUnitSelectionChanged = function() {
     const cadElExisting = document.getElementById('extUnitCadastre');
     if (cadElExisting) cadElExisting.value = u.cadastralId || '';
     document.getElementById('extUnitMgmtPart').value = String(Boolean(u.managementParticipation));
+    const elevElExisting = document.getElementById('extUnitElevatorPart');
+    if (elevElExisting) elevElExisting.value = String(Boolean(u.elevatorParticipation));
     document.getElementById('extUnitOccupants').value = String(u.occupantsCount !== undefined ? u.occupantsCount : 1);
     document.getElementById('extUnitArt51Active').value = String(Boolean(u.art51Active));
     document.getElementById('extUnitMultiplier').value = String(u.art51Multiplier && u.art51Multiplier >= 3 ? u.art51Multiplier : 3);
@@ -9999,7 +10043,7 @@ window.loadExternalUnitsData = async function(silent) {
         window._finMatCache_.externalUnitsReconstructed && (Date.now() - window._finMatCache_.fetchedAt) < 15000
     );
     if (!hasCache && !hasWarmBundle) {
-        setSectionAsyncState_('extUnitsRegistryBody', 'LOADING', { colspan: 7, loadingText: 'Зареждане на самостоятелните обекти…' });
+        setSectionAsyncState_('extUnitsRegistryBody', 'LOADING', { colspan: 7, loadingText: 'Зареждане на нежилищните самостоятелни обекти…' });
         setSectionAsyncState_('extUnitsStatementBody', 'LOADING', { colspan: 8, loadingText: 'Зареждане на справката по периоди…' });
         setSectionAsyncState_('extUnitsReconciliationBody', 'LOADING', { colspan: 7, loadingText: 'Зареждане на сверката…' });
         setSectionAsyncState_('extUnitActionsBody', 'LOADING', { colspan: 6, loadingText: 'Зареждане на регистъра на промените…' });
@@ -10039,7 +10083,7 @@ window.loadExternalUnitsData = async function(silent) {
             }
             throwIfStaleRouteRequestContext(requestContext);
             if (!res || !res.success) {
-                throw new Error((res && res.error) ? res.error : 'Неуспешно зареждане на самостоятелните обекти.');
+                throw new Error((res && res.error) ? res.error : 'Неуспешно зареждане на нежилищните самостоятелни обекти.');
             }
 
             window._cachedExternalUnitsRoute = currentRouteKey;
@@ -10057,7 +10101,7 @@ window.loadExternalUnitsData = async function(silent) {
             const sel = document.getElementById('extUnitSelect');
             if (sel) {
                 const prevVal = sel.value;
-                sel.innerHTML = '<option value="">➕ Нов самостоятелен обект</option>';
+                sel.innerHTML = '<option value="">➕ Нов нежилищен самостоятелен обект</option>';
                 window._cachedExternalUnits.forEach(u => {
                     sel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
                 });
@@ -10070,7 +10114,7 @@ window.loadExternalUnitsData = async function(silent) {
             const filterSel = document.getElementById('extUnitStatementFilter');
             if (filterSel) {
                 const prevFilter = filterSel.value || 'ALL';
-                filterSel.innerHTML = '<option value="ALL">Всички самостоятелни обекти</option>';
+                filterSel.innerHTML = '<option value="ALL">Всички нежилищни самостоятелни обекти</option>';
                 window._cachedExternalUnits.forEach(u => {
                     filterSel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
                 });
@@ -10165,6 +10209,7 @@ window.saveExternalUnitSettings = async function() {
     const cadastreEl = document.getElementById('extUnitCadastre');
     const cadastralId = cadastreEl ? cadastreEl.value.trim() : undefined;
     const managementParticipation = document.getElementById('extUnitMgmtPart')?.value === 'true';
+    const elevatorParticipation = accessType === 'COMMON_ENTRANCE' && document.getElementById('extUnitElevatorPart')?.value === 'true';
     const occupantsStr = document.getElementById('extUnitOccupants')?.value.trim() || '0';
     const art51Active = accessType === 'COMMON_ENTRANCE' && document.getElementById('extUnitArt51Active')?.value === 'true';
     const art51Multiplier = art51Active ? Number(document.getElementById('extUnitMultiplier')?.value || 3) : 1;
@@ -10196,6 +10241,7 @@ window.saveExternalUnitSettings = async function() {
         idealPartsPercent: idealPartsStatus === 'ESTABLISHED' ? idealPartsPercent : null,
         occupantsCount: occupantsStr,
         managementParticipation: managementParticipation,
+        elevatorParticipation: elevatorParticipation,
         autoChargeRepairFund: autoChargeRepairFund,
         art51Active: art51Active,
         art51Multiplier: art51Multiplier,
@@ -10228,7 +10274,7 @@ window.saveExternalUnitSettings = async function() {
         const t2 = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
 
         if (!res || !res.success) {
-            const errText = (res && res.error) ? res.error : 'Грешка при запис на самостоятелния обект.';
+            const errText = (res && res.error) ? res.error : 'Грешка при запис на нежилищния самостоятелен обект.';
             if (statusMsg) statusMsg.textContent = errText;
             showToast(errText, 'error');
             if (btn) {
@@ -10250,7 +10296,7 @@ window.saveExternalUnitSettings = async function() {
         }
         const sel = document.getElementById('extUnitSelect');
         if (sel) {
-            sel.innerHTML = '<option value="">➕ Нов самостоятелен обект</option>';
+            sel.innerHTML = '<option value="">➕ Нов нежилищен самостоятелен обект</option>';
             (window._cachedExternalUnits || []).forEach(u => {
                 sel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
             });
@@ -10262,7 +10308,7 @@ window.saveExternalUnitSettings = async function() {
         const filterSel = document.getElementById('extUnitStatementFilter');
         if (filterSel) {
             const prevFilter = filterSel.value || 'ALL';
-            filterSel.innerHTML = '<option value="ALL">Всички самостоятелни обекти</option>';
+            filterSel.innerHTML = '<option value="ALL">Всички нежилищни самостоятелни обекти</option>';
             (window._cachedExternalUnits || []).forEach(u => {
                 filterSel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
             });
@@ -10293,6 +10339,12 @@ window.saveExternalUnitSettings = async function() {
                 navigateToExternalPayerForUnit(savedUnitId);
             });
             statusMsg.appendChild(link);
+            if (res.validationWarning) {
+                const warnDiv = document.createElement('div');
+                warnDiv.style.cssText = 'margin-top:6px; padding:6px 8px; background:#fef3c7; border:1px solid #f59e0b; border-radius:6px; color:#92400e; font-size:12px;';
+                warnDiv.textContent = '⚠️ ' + String(res.validationWarning);
+                statusMsg.appendChild(warnDiv);
+            }
         }
 
         // Non-blocking background sync for statements and ideal parts checks
@@ -10319,12 +10371,12 @@ window.renderExternalUnitsRegistry = function() {
     if (!tbody) return;
     const units = Array.isArray(window._cachedExternalUnits) ? window._cachedExternalUnits : [];
     if (units.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 14px;">Няма регистрирани самостоятелни обекти.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 14px;">Няма регистрирани нежилищни самостоятелни обекти.</td></tr>';
         return;
     }
     tbody.innerHTML = units.map(u => {
         const accessText = u.accessType === 'COMMON_ENTRANCE'
-            ? `Общ вход (${u.art51Active ? escapeHtmlSafe_(u.art51Multiplier) + 'x чл. 51' : '1x'})`
+            ? `Общ вход (${u.art51Active ? escapeHtmlSafe_(u.art51Multiplier) + 'x чл. 51' : '1x'}${u.elevatorParticipation ? ', Асанс.' : ''})`
             : 'Самостоятелен (1x, чл. 51 ал. 6)';
         const idealText = u.idealPartsStatus === 'ESTABLISHED'
             ? `${Number(u.idealPartsPercent).toFixed(2)}%`
@@ -10456,7 +10508,7 @@ function renderPendingExternalPayments_() {
         sel.className = 'admin-input';
         sel.style.cssText = 'font-size:11px; padding:4px; margin-bottom:4px;';
         [
-            ['Плащане за СО', 'Плащане за самостоятелен обект (автоматичен приоритет)'],
+            ['Плащане за СО', 'Плащане за нежилищен самостоятелен обект (автоматичен приоритет)'],
             ['Управление и поддръжка', 'Управление и поддръжка'],
             ['Фонд ремонт', 'Фонд ремонт'],
             ['Наем', 'Наем']
