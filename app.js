@@ -1109,13 +1109,13 @@ function formatRegisterDate(ts) {
 function formatVisibleCategory(cat) {
     if (!cat) return "";
     let s = String(cat).trim();
-    if (s === "Плащане за СО" || s === "EXT_PAYMENT") return "Плащане за нежилищен самостоятелен обект";
+    if (s === "Плащане за СО" || s === "EXT_PAYMENT") return "Плащане за Нежилищни самостоятелни обекти";
     if (s === "РУП — надбавка чл. 51, ал. 5") return "Управление и поддръжка — надбавка по чл. 51, ал. 5";
     if (s === "РУП (основа)" || s === "РУП основа") return "Управление и поддръжка (основа)";
     if (s === "РУП (надбавка)" || s === "РУП надбавка") return "Управление и поддръжка (надбавка)";
     if (s === "РУП") return "Управление и поддръжка";
     if (s === "Наем на общи части") return "Наем";
-    s = s.replace(/Плащане за СО/g, "Плащане за нежилищен самостоятелен обект");
+    s = s.replace(/Плащане за СО/g, "Плащане за Нежилищни самостоятелни обекти");
     s = s.replace(/РУП — надбавка чл\. 51, ал\. 5/g, "Управление и поддръжка — надбавка по чл. 51, ал. 5");
     s = s.replace(/РУП \(основа\)/g, "Управление и поддръжка (основа)");
     s = s.replace(/РУП \(надбавка\)/g, "Управление и поддръжка (надбавка)");
@@ -1128,7 +1128,7 @@ function formatVisibleCategory(cat) {
 function formatVisibleSummaryText(text) {
     if (!text) return "";
     let s = String(text);
-    s = s.replace(/Плащане за СО/g, "Плащане за нежилищен самостоятелен обект");
+    s = s.replace(/Плащане за СО/g, "Плащане за Нежилищни самостоятелни обекти");
     s = s.replace(/РУП — надбавка чл\. 51, ал\. 5/g, "Управление и поддръжка — надбавка по чл. 51, ал. 5");
     s = s.replace(/РУП \(основа\)/g, "Управление и поддръжка (основа)");
     s = s.replace(/РУП \(надбавка\)/g, "Управление и поддръжка (надбавка)");
@@ -6535,7 +6535,7 @@ window.generateReport = async function () {
                         <div class="report-reconciliation-row"><span>D1. Допълнителни начисления по чл. 51, ал. 5 ЗУЕС (апартаменти)</span><span>${fmtE(aptArt51SurchargeCents)}</span></div>
                         <div class="report-reconciliation-row"><span>D2. Допълнителни начисления по чл. 51, ал. 5 ЗУЕС (нежилищни самостоятелни обекти)</span><span>${fmtE(rec.externalSurchargeCents)}</span></div>
                         ${rec.externalRepairFundCents ? `<div class="report-reconciliation-row"><span>в т.ч. Фонд ремонт (нежилищни самостоятелни обекти)</span><span>${fmtE(rec.externalRepairFundCents)}</span></div>` : ''}
-                        <div class="report-reconciliation-row"><span>Общо вземания за управление и поддръжка (точна сума MASTER + СО)</span><span>${fmtE(totalMgmtExactCents)}</span></div>
+                        <div class="report-reconciliation-row"><span>Общо вземания за управление и поддръжка (точна сума MASTER + Нежилищни самостоятелни обекти)</span><span>${fmtE(totalMgmtExactCents)}</span></div>
                         ${displayRoundingDiffCents !== 0 ? `<div class="report-reconciliation-row"><span>Разлика от закръгляване по индивидуални партиди (MASTER)</span><span>${fmtSigned(displayRoundingDiffCents)}</span></div>` : ''}
                         <div class="report-reconciliation-row strong"><span>Общо начислени вземания за управление и поддръжка (сбор по партиди)</span><span>${fmtE(totalMgmtByUnitCents)}</span></div>
                         ${rentCents > 0 ? `<div class="report-reconciliation-row"><span>Договорен наем от нежилищни самостоятелни обекти (отделно от разходите)</span><span>${fmtE(rentCents)}</span></div>` : ''}
@@ -6564,12 +6564,12 @@ window.generateReport = async function () {
                 d.incomesV2.forEach(inc => {
                     totalIncomesSum += Number(inc.paymentId ? inc.loanRepaymentCents / 100 : inc.amount || 0); // FIN01_TOTAL
                     if (inc.paymentId && inc.allocationSummary) inc = {...inc, category:formatVisibleSummaryText(inc.allocationSummary)}; // FIN01_UI
-                    if (inc.extPaymentId && inc.allocationSummary) inc = {...inc, category:(inc.category || 'Плащане за нежилищен самостоятелен обект') + ' — ' + formatVisibleSummaryText(inc.allocationSummary)};
+                    if (inc.extPaymentId && inc.allocationSummary) inc = {...inc, category:(inc.category || 'Плащане за Нежилищни самостоятелни обекти') + ' — ' + formatVisibleSummaryText(inc.allocationSummary)};
                     const tr = document.createElement("tr");
                     const parsedExt = typeof parseExternalUnitTagClient_ === 'function' ? parseExternalUnitTagClient_(inc.note) : null;
                     const extUnitLabel = parsedExt
-                        ? `Нежилищен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
-                        : (inc.extUnitId ? `Нежилищен обект: ${inc.extUnitName || inc.extUnitId} (${inc.extUnitId})` : null);
+                        ? `Нежилищни самостоятелни обекти: ${parsedExt.unitName} (${parsedExt.unitId})`
+                        : (inc.extUnitId ? `Нежилищни самостоятелни обекти: ${inc.extUnitName || inc.extUnitId} (${inc.extUnitId})` : null);
                     const payer = inc.apt === "EXTERNAL"
                         ? (extUnitLabel || "Външен източник")
                         : `Ап. ${inc.apt}`;
@@ -8749,8 +8749,8 @@ window.loadIncomesV2 = async function(operationContext) {
         records.forEach(r => {
             const parsedExt = typeof parseExternalUnitTagClient_ === 'function' ? parseExternalUnitTagClient_(r.note) : null;
             const extUnitLabel = parsedExt
-                ? `Нежилищен обект: ${parsedExt.unitName} (${parsedExt.unitId})`
-                : (r.extUnitId ? `Нежилищен обект: ${r.extUnitName || r.extUnitId} (${r.extUnitId})` : null);
+                ? `Нежилищни самостоятелни обекти: ${parsedExt.unitName} (${parsedExt.unitId})`
+                : (r.extUnitId ? `Нежилищни самостоятелни обекти: ${r.extUnitName || r.extUnitId} (${r.extUnitId})` : null);
             const payer = r.apt === "EXTERNAL"
                 ? (extUnitLabel || "Външен източник")
                 : "Ап. " + String(r.apt !== undefined && r.apt !== null ? r.apt : "");
@@ -8866,16 +8866,8 @@ window.saveExternalPayer = async function() {
     const payerType = document.getElementById("v2PayerType").value;
     const payerName = document.getElementById("v2PayerName").value.trim();
     const rawNote = document.getElementById("v2PayerNote").value.trim();
-    const extUnitSel = document.getElementById("v2PayerExtUnit");
-    const extUnitId = extUnitSel ? extUnitSel.value : "";
-    let note = rawNote;
-    if (extUnitId && Array.isArray(window._cachedExternalUnits)) {
-        const u = window._cachedExternalUnits.find(x => x.unitId === extUnitId);
-        if (u) {
-            const tag = `[ОБЕКТ:${u.unitId}|${u.name}]`;
-            note = rawNote.startsWith(tag) ? rawNote : (rawNote ? `${tag} ${rawNote}` : tag);
-        }
-    }
+    const extUnitId = "";
+    const note = rawNote;
 
     if (!payerType || !payerName) {
         showToast("Моля, попълнете Вид платец и Наименование на платеца.", "error");
@@ -9743,15 +9735,7 @@ function populateExternalUnitSelects_() {
         if (cur && units.some(u => u.unitId === cur)) incSel.value = cur;
     }
 
-    const payerSel = document.getElementById('v2PayerExtUnit');
-    if (payerSel) {
-        const cur = payerSel.value;
-        payerSel.innerHTML = '<option value="">— Без връзка към конкретен обект —</option>';
-        units.forEach(u => {
-            payerSel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
-        });
-        if (cur && units.some(u => u.unitId === cur)) payerSel.value = cur;
-    }
+
 }
 
 function renderExternalUnitPaymentDueBadge_(unitId, category, lblEl, period, currency) {
@@ -9980,6 +9964,7 @@ window.extUnitSelectionChanged = function() {
 
     if (!u) {
         if (badge) badge.innerHTML = '<span class="art51-status-ne">Нов обект</span>';
+        document.getElementById('extUnitNotificationEmail').value = '';
         document.getElementById('extUnitName').value = '';
         document.getElementById('extUnitAccessType').value = 'SEPARATE_ENTRANCE';
         document.getElementById('extUnitDocPurpose').value = 'Магазин';
@@ -10008,6 +9993,7 @@ window.extUnitSelectionChanged = function() {
             ? `<span class="art51-status-ne">${u.unitId}: Участие УП - ДА (${u.art51Multiplier || 1}x)</span>`
             : `<span class="art51-status-da">${u.unitId}: Участие УП - НЕ</span>`;
     }
+    document.getElementById('extUnitNotificationEmail').value = u.notificationEmail || '';
     document.getElementById('extUnitName').value = u.name || '';
     document.getElementById('extUnitAccessType').value = u.accessType || 'SEPARATE_ENTRANCE';
     document.getElementById('extUnitDocPurpose').value = u.documentedPurpose || 'Магазин';
@@ -10032,14 +10018,22 @@ window.extUnitSelectionChanged = function() {
 
 window.loadExternalUnitsData = async function(silent) {
     const _extPerfStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (window._extUnitsInFlightPromise && window._extUnitsInFlightRoute === currentRouteKey) {
-        return window._extUnitsInFlightPromise;
-    }
-    const requestContext = captureRouteRequestContext();
-    const hasCache = Array.isArray(window._cachedExternalUnits) && window._cachedExternalUnitsRoute === currentRouteKey;
+    const routeKey = currentRouteKey;
+    const requestId = (window._extUnitsLoadGeneration || 0) + 1;
+    window._extUnitsLoadGeneration = requestId;
+    const navigationRevision = typeof financialNavigationRevision_ === 'number' ? financialNavigationRevision_ : 0;
+    const pin = getStoredPin();
+    const superSession = typeof getSuperSessionToken_ === 'function' ? getSuperSessionToken_() : '';
+    const owner = {routeKey, requestId, isCurrent: function() {
+        return currentRouteKey === routeKey && window._extUnitsLoadGeneration === requestId &&
+            (typeof financialNavigationRevision_ === 'number' ? financialNavigationRevision_ : 0) === navigationRevision &&
+            getStoredPin() === pin && (typeof getSuperSessionToken_ === 'function' ? getSuperSessionToken_() : '') === superSession;
+    }};
+    const assertCurrent = function() { if (!owner.isCurrent()) { const error = new Error('Stale external unit settings'); error.staleRouteResponse = true; throw error; } };
+    const hasCache = Array.isArray(window._cachedExternalUnits) && window._cachedExternalUnitsRoute === routeKey;
     const hasWarmBundle = Boolean(
         window._projFlags && window._projFlags.FIN_EXTERNAL_UNITS === 'ON' &&
-        window._finMatCache_ && window._finMatCache_.routeKey === currentRouteKey &&
+        window._finMatCache_ && window._finMatCache_.routeKey === routeKey &&
         window._finMatCache_.externalUnitsReconstructed && (Date.now() - window._finMatCache_.fetchedAt) < 15000
     );
     if (!hasCache && !hasWarmBundle) {
@@ -10048,23 +10042,25 @@ window.loadExternalUnitsData = async function(silent) {
         setSectionAsyncState_('extUnitsReconciliationBody', 'LOADING', { colspan: 7, loadingText: 'Зареждане на сверката…' });
         setSectionAsyncState_('extUnitActionsBody', 'LOADING', { colspan: 6, loadingText: 'Зареждане на регистъра на промените…' });
     }
-    window._extUnitsInFlightRoute = currentRouteKey;
+    window._externalUnitContactsReadyRoute = null;
+    window._externalUnitContactsOwner = null;
+    window._extUnitsInFlightRoute = routeKey;
     const runPromise = (async () => {
         try {
             const extFlag = (window._projFlags && window._projFlags.FIN_EXTERNAL_UNITS) || 'OFF';
             let res = null;
             if (extFlag === 'ON') {
-                const matBundle = await readFinancialManifestBundleV2_(currentRouteKey, { dashboard: false, externalSummary: true, externalRows: true });
-                throwIfStaleRouteRequestContext(requestContext);
+                const matBundle = await readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true });
+                assertCurrent();
                 if (matBundle && matBundle.externalUnitsReconstructed && matBundle.externalUnitsReconstructed.success) {
                     res = Object.assign({ _fromPrecomputed: true }, matBundle.externalUnitsReconstructed);
                 }
             } else if (extFlag === 'PARITY') {
                 const [matBundle, legRes] = await Promise.all([
-                    readFinancialManifestBundleV2_(currentRouteKey, { dashboard: false, externalSummary: true, externalRows: true }).catch(() => null),
-                    apiCall('getExternalUnitsV1', { routeKey: currentRouteKey })
+                    readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true }).catch(() => null),
+                    apiCall('getExternalUnitsV1', { routeKey: routeKey })
                 ]);
-                throwIfStaleRouteRequestContext(requestContext);
+                assertCurrent();
                 res = legRes;
                 if (matBundle && matBundle.externalUnitsReconstructed && legRes && legRes.success) {
                     const matSum = (matBundle.externalUnitsReconstructed.unitStatements || []).reduce((s, u) => s + Number(u.endingDebtCents || 0), 0);
@@ -10076,24 +10072,38 @@ window.loadExternalUnitsData = async function(silent) {
                     if (exact) res = Object.assign({ _fromPrecomputed: true }, matBundle.externalUnitsReconstructed);
                 }
             } else if (extFlag === 'SHADOW') {
-                readFinancialManifestBundleV2_(currentRouteKey, { dashboard: false, externalSummary: true, externalRows: true }).catch(() => null);
+                readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true }).catch(() => null);
             }
             if (!res) {
-                res = await apiCall('getExternalUnitsV1', { routeKey: currentRouteKey });
+                res = await apiCall('getExternalUnitsV1', { routeKey: routeKey });
             }
-            throwIfStaleRouteRequestContext(requestContext);
+            assertCurrent();
             if (!res || !res.success) {
                 throw new Error((res && res.error) ? res.error : 'Неуспешно зареждане на нежилищните самостоятелни обекти.');
             }
 
-            window._cachedExternalUnitsRoute = currentRouteKey;
+            // Financial projections are public and intentionally omit private contact metadata.
+            // Read settings through the existing credentialed API, including when a bundle is warm.
+            const contactPin = getStoredPin();
+            const contactSuperSession = typeof getSuperSessionToken_ === 'function' ? getSuperSessionToken_() : '';
+            if (contactPin || contactSuperSession) {
+                const privateSettings = await apiCall('getExternalUnitsV1', {routeKey: routeKey, pin: contactPin || ''});
+                assertCurrent();
+                if (!privateSettings || !privateSettings.success || !Array.isArray(privateSettings.units) || privateSettings.units.some(u => !Object.prototype.hasOwnProperty.call(u, 'notificationEmail'))) {
+                    throw new Error('Неуспешно зареждане на защитените настройки на обектите.');
+                }
+                res = Object.assign({}, res, {units: privateSettings.units});
+                window._externalUnitContactsReadyRoute = routeKey;
+                window._externalUnitContactsOwner = owner;
+            }
+            window._cachedExternalUnitsRoute = routeKey;
             window._cachedExternalUnits = Array.isArray(res.units) ? res.units : [];
             window._cachedExternalUnitStatements = Array.isArray(res.unitStatements) ? res.unitStatements : [];
             window._cachedExternalReconciliation = Array.isArray(res.reconciliationByPeriod) ? res.reconciliationByPeriod : [];
             if (!res._fromPrecomputed && Array.isArray(res.pendingPayments) && res.pendingPayments.length > 0) {
                 window._cachedExternalPendingPayments = res.pendingPayments;
-                window._cachedExternalPendingPaymentsRoute = currentRouteKey;
-            } else if (window._cachedExternalPendingPaymentsRoute !== currentRouteKey) {
+                window._cachedExternalPendingPaymentsRoute = routeKey;
+            } else if (window._cachedExternalPendingPaymentsRoute !== routeKey) {
                 window._cachedExternalPendingPayments = [];
             }
             window._cachedExternalUnitActions = Array.isArray(res.actions) ? res.actions : [];
@@ -10136,7 +10146,7 @@ window.loadExternalUnitsData = async function(silent) {
                 });
             }
         } catch (err) {
-            if (!isStaleRouteRequestError(err)) {
+            if (owner.isCurrent() && !isStaleRouteRequestError(err)) {
                 const errMsg = (err && err.message) ? err.message : 'Грешка при зареждане.';
                 setSectionAsyncState_('extUnitsRegistryBody', 'ERROR', { colspan: 7, errorText: errMsg, retryAction: 'loadExternalUnitsData(false)' });
                 setSectionAsyncState_('extUnitsStatementBody', 'ERROR', { colspan: 8, errorText: errMsg, retryAction: 'loadExternalUnitsData(false)' });
@@ -10144,7 +10154,7 @@ window.loadExternalUnitsData = async function(silent) {
                 setSectionAsyncState_('extUnitActionsBody', 'ERROR', { colspan: 6, errorText: errMsg, retryAction: 'loadExternalUnitsData(false)' });
             }
         } finally {
-            window._extUnitsInFlightPromise = null;
+            if (window._extUnitsLoadGeneration === requestId) window._extUnitsInFlightPromise = null;
         }
     })();
     window._extUnitsInFlightPromise = runPromise;
@@ -10165,34 +10175,11 @@ function updateExternalIdealWarningBanner_() {
     }
 }
 
-window.navigateToExternalPayerForUnit = function(unitId) {
-    if (typeof window.clearMasterDirtyState === 'function') window.clearMasterDirtyState();
-    if (typeof window.switchAdminTab === 'function') window.switchAdminTab('incomes');
-    setTimeout(function() {
-        if (typeof populateExternalUnitSelects_ === 'function') populateExternalUnitSelects_();
-        const payerUnitSel = document.getElementById('v2PayerExtUnit');
-        if (payerUnitSel && unitId) {
-            payerUnitSel.value = unitId;
-        }
-        const payerTypeSel = document.getElementById('v2PayerType');
-        if (payerTypeSel) {
-            payerTypeSel.value = 'Наем';
-        }
-        const payerNameInput = document.getElementById('v2PayerName');
-        const payerSection = payerNameInput && typeof payerNameInput.closest === 'function'
-            ? payerNameInput.closest('.admin-section')
-            : payerUnitSel;
-        if (payerSection && typeof payerSection.scrollIntoView === 'function') {
-            payerSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-        if (payerNameInput && typeof payerNameInput.focus === 'function') {
-            payerNameInput.focus();
-        }
-    }, 80);
-};
+
 
 window.saveExternalUnitSettings = async function() {
     const requestContext = captureRouteRequestContext();
+    const contactOwner = window._externalUnitContactsOwner;
     const btn = document.getElementById('extUnitSaveBtn');
     const statusMsg = document.getElementById('extUnitStatusMsg');
     if (statusMsg) statusMsg.textContent = '';
@@ -10216,6 +10203,12 @@ window.saveExternalUnitSettings = async function() {
     const idealPartsStatus = document.getElementById('extUnitIdealStatus')?.value || 'UNESTABLISHED';
     const idealPartsPercent = idealPartsStatus === 'ESTABLISHED' ? document.getElementById('extUnitIdealPercent')?.value.trim() : null;
     const autoChargeRepairFund = document.getElementById('extUnitRepairPart')?.value === 'true';
+    const contactSource = (window._cachedExternalUnits || []).find(u => u.unitId === unitId);
+    if (unitId && (!window._externalUnitContactsOwner || !window._externalUnitContactsOwner.isCurrent() || window._cachedExternalUnitsRoute !== currentRouteKey || window._externalUnitContactsReadyRoute !== currentRouteKey || !contactSource || !Object.prototype.hasOwnProperty.call(contactSource, 'notificationEmail'))) {
+        showToast('Първо заредете защитените настройки на обекта.', 'error');
+        return;
+    }
+    const notificationEmail = document.getElementById('extUnitNotificationEmail')?.value.trim() || '';
     const contractRentAmount = document.getElementById('extUnitRentAmount')?.value.trim() || '0';
     const effectiveFromPeriod = document.getElementById('extUnitPeriod')?.value.trim() || '';
 
@@ -10245,6 +10238,7 @@ window.saveExternalUnitSettings = async function() {
         autoChargeRepairFund: autoChargeRepairFund,
         art51Active: art51Active,
         art51Multiplier: art51Multiplier,
+        notificationEmail: notificationEmail,
         contractRentAmount: contractRentAmount,
         effectiveFromPeriod: effectiveFromPeriod,
         active: true
@@ -10270,6 +10264,7 @@ window.saveExternalUnitSettings = async function() {
             request: JSON.stringify(payload)
         });
         throwIfStaleRouteRequestContext(requestContext);
+        if (contactOwner && !contactOwner.isCurrent()) return;
 
         const t2 = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
 
@@ -10329,16 +10324,7 @@ window.saveExternalUnitSettings = async function() {
             const b = document.createElement('b');
             b.textContent = `${String(res.unit.unitId || '')} (${String(res.unit.name || '')})`;
             statusMsg.appendChild(b);
-            statusMsg.appendChild(document.createTextNode(` от период ${String(res.unit.effectiveFromPeriod || '')}.  🔗 `));
-            const link = document.createElement('a');
-            link.href = '#';
-            link.className = 'ext-unit-epay-link';
-            link.textContent = 'За ePay: свържи обекта с платец';
-            link.addEventListener('click', (ev) => {
-                ev.preventDefault();
-                navigateToExternalPayerForUnit(savedUnitId);
-            });
-            statusMsg.appendChild(link);
+            statusMsg.appendChild(document.createTextNode(` от период ${String(res.unit.effectiveFromPeriod || '')}. Основание за плащане: ${currentRouteKey}-${savedUnitId}`));
             if (res.validationWarning) {
                 const warnDiv = document.createElement('div');
                 warnDiv.style.cssText = 'margin-top:6px; padding:6px 8px; background:#fef3c7; border:1px solid #f59e0b; border-radius:6px; color:#92400e; font-size:12px;';
@@ -10350,16 +10336,17 @@ window.saveExternalUnitSettings = async function() {
         // Non-blocking background sync for statements and ideal parts checks
         purgeFinancialMaterializedCache_();
         setTimeout(() => {
+            if (contactOwner && !contactOwner.isCurrent()) return;
             if (typeof loadExternalUnitsData === 'function') loadExternalUnitsData(true);
             if (typeof checkRemontEligibility === 'function') checkRemontEligibility();
         }, 50);
     } catch (e) {
-        if (!isStaleRouteRequestError(e)) {
+        if ((!contactOwner || contactOwner.isCurrent()) && !isStaleRouteRequestError(e)) {
             if (statusMsg) statusMsg.textContent = e.message || 'Грешка при запис.';
             showToast(e.message || 'Грешка при запис.', 'error');
         }
     } finally {
-        if (btn) {
+        if (btn && (!contactOwner || contactOwner.isCurrent())) {
             btn.disabled = false;
             btn.innerHTML = origBtnHtml;
         }
@@ -10508,7 +10495,7 @@ function renderPendingExternalPayments_() {
         sel.className = 'admin-input';
         sel.style.cssText = 'font-size:11px; padding:4px; margin-bottom:4px;';
         [
-            ['Плащане за СО', 'Плащане за нежилищен самостоятелен обект (автоматичен приоритет)'],
+            ['Плащане за СО', 'Плащане за Нежилищни самостоятелни обекти (автоматичен приоритет)'],
             ['Управление и поддръжка', 'Управление и поддръжка'],
             ['Фонд ремонт', 'Фонд ремонт'],
             ['Наем', 'Наем']
