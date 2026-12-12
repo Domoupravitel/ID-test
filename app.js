@@ -9914,6 +9914,20 @@ window.openExternalUnitsSettings = function() {
     loadExternalUnitsData(false);
 };
 
+window.extUnitOwnershipChanged = function(preserveLoadedValue) {
+    const kind = document.getElementById('extUnitKind');
+    const rent = document.getElementById('extUnitRentAmount');
+    if (!kind || !rent) return;
+    const owned = kind.value === 'OWNED_NON_RESIDENTIAL';
+    const msg = document.getElementById('extUnitStatusMsg');
+    if (preserveLoadedValue && owned && Number(rent.value) > 0) {
+        if (msg) msg.textContent = 'Несъвместими данни: частен обект с договорен наем. Проверете настройката за бъдещ период.';
+    } else if (!preserveLoadedValue) {
+        rent.value = owned ? '0' : '';
+    }
+    rent.disabled = owned;
+};
+
 window.extUnitAccessTypeChanged = function() {
     const accessEl = document.getElementById('extUnitAccessType');
     const art51Group = document.getElementById('extUnitArt51Group');
@@ -9982,6 +9996,8 @@ window.extUnitSelectionChanged = function() {
         document.getElementById('extUnitIdealPercent').value = '';
         document.getElementById('extUnitRepairPart').value = 'false';
         document.getElementById('extUnitRentAmount').value = '0';
+        document.getElementById('extUnitKind').value = 'OWNED_NON_RESIDENTIAL';
+        extUnitOwnershipChanged(true);
         document.getElementById('extUnitPeriod').value = getDefaultExternalUnitPeriod_();
         extUnitAccessTypeChanged();
         extUnitIdealStatusChanged();
@@ -10011,9 +10027,16 @@ window.extUnitSelectionChanged = function() {
     document.getElementById('extUnitIdealPercent').value = (u.idealPartsStatus === 'ESTABLISHED' && u.idealPartsPercent !== null) ? String(u.idealPartsPercent) : '';
     document.getElementById('extUnitRepairPart').value = String(Boolean(u.autoChargeRepairFund));
     document.getElementById('extUnitRentAmount').value = String(u.contractRentAmount || 0);
+    document.getElementById('extUnitKind').value = u.unitKind || 'OWNED_NON_RESIDENTIAL';
+    extUnitOwnershipChanged(true);
     document.getElementById('extUnitPeriod').value = u.effectiveFromPeriod || getDefaultExternalUnitPeriod_();
     extUnitAccessTypeChanged();
     extUnitIdealStatusChanged();
+    if (window._cachedExternalUnitsRoute === currentRouteKey && statusMsg) {
+        const diagnostics = (window._externalUnitSettingsDiagnostics || []).filter(d => d.unitId === unitId);
+        if (diagnostics.length) statusMsg.textContent = diagnostics.map(d => d.message).join(' ');
+    }
+
 };
 
 window.loadExternalUnitsData = async function(silent) {
@@ -10047,8 +10070,19 @@ window.loadExternalUnitsData = async function(silent) {
     window._extUnitsInFlightRoute = routeKey;
     const runPromise = (async () => {
         try {
+            let privateSettings = null;
+            if (pin || superSession) {
+                privateSettings = await apiCall('getExternalUnitsV1', {routeKey: routeKey, pin: pin || '', settingsOnly: true});
+                assertCurrent();
+                if (!privateSettings || !privateSettings.success || !Array.isArray(privateSettings.units) || privateSettings.units.some(u => !Object.prototype.hasOwnProperty.call(u, 'notificationEmail'))) {
+                    throw new Error('Неуспешно зареждане на защитените настройки на обектите.');
+                }
+            }
+            let financialReadError = null;
             const extFlag = (window._projFlags && window._projFlags.FIN_EXTERNAL_UNITS) || 'OFF';
             let res = null;
+            try {
+            if (privateSettings && privateSettings.financialStatus === 'CONFLICT') throw new Error('EXT_UNIT_PRIVATE_RENT_CONFLICT: ' + privateSettings.settingsDiagnostics.map(d => d.message).join(' '));
             if (extFlag === 'ON') {
                 const matBundle = await readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true });
                 assertCurrent();
@@ -10078,29 +10112,28 @@ window.loadExternalUnitsData = async function(silent) {
                 res = await apiCall('getExternalUnitsV1', { routeKey: routeKey });
             }
             assertCurrent();
-            if (!res || !res.success) {
-                throw new Error((res && res.error) ? res.error : 'Неуспешно зареждане на нежилищните самостоятелни обекти.');
-            }
-
-            // Financial projections are public and intentionally omit private contact metadata.
-            // Read settings through the existing credentialed API, including when a bundle is warm.
-            const contactPin = getStoredPin();
-            const contactSuperSession = typeof getSuperSessionToken_ === 'function' ? getSuperSessionToken_() : '';
-            if (contactPin || contactSuperSession) {
-                const privateSettings = await apiCall('getExternalUnitsV1', {routeKey: routeKey, pin: contactPin || ''});
+            if (!res || !res.success || res.settingsOnly) throw new Error((res && (res.financialError || res.error)) || 'Финансовите данни не са потвърдени.');
+            } catch (financialError) {
                 assertCurrent();
-                if (!privateSettings || !privateSettings.success || !Array.isArray(privateSettings.units) || privateSettings.units.some(u => !Object.prototype.hasOwnProperty.call(u, 'notificationEmail'))) {
-                    throw new Error('Неуспешно зареждане на защитените настройки на обектите.');
-                }
-                res = Object.assign({}, res, {units: privateSettings.units});
+                if (!privateSettings) throw financialError;
+                financialReadError = String(financialError.message || financialError);
+                res = {success: true, settingsOnly: true};
+            }
+            if (privateSettings) {
+                res = Object.assign({}, res, {units: privateSettings.units, actions: privateSettings.actions});
                 window._externalUnitContactsReadyRoute = routeKey;
                 window._externalUnitContactsOwner = owner;
             }
+            window._externalUnitSettingsDiagnostics = privateSettings && privateSettings.settingsDiagnostics || [];
+            window._externalUnitFinancialError = financialReadError ? {routeKey: routeKey, message: financialReadError} : null;
             window._cachedExternalUnitsRoute = routeKey;
             window._cachedExternalUnits = Array.isArray(res.units) ? res.units : [];
-            window._cachedExternalUnitStatements = Array.isArray(res.unitStatements) ? res.unitStatements : [];
-            window._cachedExternalReconciliation = Array.isArray(res.reconciliationByPeriod) ? res.reconciliationByPeriod : [];
-            if (!res._fromPrecomputed && Array.isArray(res.pendingPayments) && res.pendingPayments.length > 0) {
+            window._cachedExternalUnitStatements = financialReadError ? null : (Array.isArray(res.unitStatements) ? res.unitStatements : []);
+            window._cachedExternalReconciliation = financialReadError ? null : (Array.isArray(res.reconciliationByPeriod) ? res.reconciliationByPeriod : []);
+            if (financialReadError) {
+                window._cachedExternalPendingPayments = [];
+                window._cachedExternalPendingPaymentsRoute = routeKey;
+            } else if (!res._fromPrecomputed && Array.isArray(res.pendingPayments) && res.pendingPayments.length > 0) {
                 window._cachedExternalPendingPayments = res.pendingPayments;
                 window._cachedExternalPendingPaymentsRoute = routeKey;
             } else if (window._cachedExternalPendingPaymentsRoute !== routeKey) {
@@ -10113,7 +10146,7 @@ window.loadExternalUnitsData = async function(silent) {
                 const prevVal = sel.value;
                 sel.innerHTML = '<option value="">➕ Нов нежилищен самостоятелен обект</option>';
                 window._cachedExternalUnits.forEach(u => {
-                    sel.appendChild(new Option(`${u.unitId} — ${u.name}`, u.unitId));
+                    sel.appendChild(new Option(`${u.unitId} — ${u.name}${(window._externalUnitSettingsDiagnostics || []).some(d => d.unitId === u.unitId) ? ' — ⚠ Проверете наема' : ''}`, u.unitId));
                 });
                 if (prevVal && window._cachedExternalUnits.some(u => u.unitId === prevVal)) {
                     sel.value = prevVal;
@@ -10209,7 +10242,13 @@ window.saveExternalUnitSettings = async function() {
         return;
     }
     const notificationEmail = document.getElementById('extUnitNotificationEmail')?.value.trim() || '';
-    const contractRentAmount = document.getElementById('extUnitRentAmount')?.value.trim() || '0';
+    const unitKind = document.getElementById('extUnitKind')?.value || 'OWNED_NON_RESIDENTIAL';
+    const contractRentAmount = document.getElementById('extUnitRentAmount')?.value.trim() || '';
+    if ((unitKind === 'OWNED_NON_RESIDENTIAL' && Number(contractRentAmount) !== 0) ||
+        (unitKind === 'LEASED_COMMON_PART' && contractRentAmount === '')) {
+        showToast('Проверете собствеността и въведете приложимия наем. Частен обект не дължи договорен наем към ЕС.', 'error');
+        return;
+    }
     const effectiveFromPeriod = document.getElementById('extUnitPeriod')?.value.trim() || '';
 
     if ([areaSqm, String(idealPartsPercent || ''), contractRentAmount].some(s => s.includes(','))) {
@@ -10239,6 +10278,7 @@ window.saveExternalUnitSettings = async function() {
         art51Active: art51Active,
         art51Multiplier: art51Multiplier,
         notificationEmail: notificationEmail,
+        unitKind: unitKind,
         contractRentAmount: contractRentAmount,
         effectiveFromPeriod: effectiveFromPeriod,
         active: true
@@ -10370,7 +10410,7 @@ window.renderExternalUnitsRegistry = function() {
             : 'Неустановени';
         const areaInfo = u.areaSqm ? ` (${escapeHtmlSafe_(u.areaSqm)} кв.м)` : '';
         return `<tr>
-            <td><b>${escapeHtmlSafe_(u.unitId)}</b> — ${escapeHtmlSafe_(u.name)}${areaInfo}</td>
+            <td><b>${escapeHtmlSafe_(u.unitId)}</b> — ${escapeHtmlSafe_(u.name)}${areaInfo}${window._cachedExternalUnitsRoute === currentRouteKey && (window._externalUnitSettingsDiagnostics || []).some(d => d.unitId === u.unitId) ? ' — ⚠ Проверете наема' : ''}</td>
             <td>${escapeHtmlSafe_(u.documentedPurpose)} / ${escapeHtmlSafe_(u.actualUsage)}</td>
             <td>${accessText}</td>
             <td>${idealText} / ${escapeHtmlSafe_(u.occupantsCount)} обит.</td>
@@ -10382,6 +10422,12 @@ window.renderExternalUnitsRegistry = function() {
 };
 
 window.renderExternalUnitsStatementView = function() {
+    const financialError = window._externalUnitFinancialError;
+    if (financialError && financialError.routeKey === currentRouteKey) {
+        setSectionAsyncState_('extUnitsStatementBody', 'ERROR', {colspan: 8, errorText: financialError.message});
+        setSectionAsyncState_('extUnitsReconciliationBody', 'ERROR', {colspan: 7, errorText: financialError.message});
+        return;
+    }
     const tbody = document.getElementById('extUnitsStatementBody');
     const recBody = document.getElementById('extUnitsReconciliationBody');
     const filterVal = document.getElementById('extUnitStatementFilter')?.value || 'ALL';

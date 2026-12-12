@@ -1351,8 +1351,19 @@
                                     <div class="ext-unit-grid-2">
                                         <div class="art51-field-group">
                                             <label for="extUnitName" class="admin-label">Наименование на обекта</label>
-                                            <label class="admin-label" for="extUnitNotificationEmail">Имейл за известия</label><input type="email" id="extUnitNotificationEmail" class="admin-input" maxlength="254">
+                                            
                                             <input type="text" id="extUnitName" class="admin-input" maxlength="120" placeholder="напр. Магазин 1 / Гараж №4">
+                                        </div>
+                                        <div class="art51-field-group">
+                                            <label class="admin-label" for="extUnitNotificationEmail">Имейл за известия</label>
+                                            <input type="email" id="extUnitNotificationEmail" class="admin-input" maxlength="254">
+                                        </div>
+                                        <div class="art51-field-group">
+                                            <label for="extUnitKind" class="admin-label">Частна собственост</label>
+                                            <select id="extUnitKind" class="admin-input" onchange="extUnitOwnershipChanged()">
+                                                <option value="OWNED_NON_RESIDENTIAL">ДА</option>
+                                                <option value="LEASED_COMMON_PART">НЕ</option>
+                                            </select>
                                         </div>
                                         <div class="art51-field-group">
                                             <label for="extUnitAccessType" class="admin-label">Вид достъп</label>
