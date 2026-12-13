@@ -273,9 +273,53 @@ window.openEntranceZuesGuide_ = function () {
     } catch (e) {}
 };
 
-function clearProtectedFinancialDomOnBlock_(routeKey, isHardBlocked) {
+function renderHardBlockedScreen_(routeKey, subscriptionStatus) {
+    const hardBlockView = document.getElementById('view-hard-blocked');
+    if (!hardBlockView) return false;
+    const isTrialPending = String(subscriptionStatus || '') === 'TRIAL_VERIFICATION_PENDING';
+    hardBlockView.classList.remove('hidden');
+    hardBlockView.classList.add('active');
+    const hbId = hardBlockView.querySelector('#hard-block-id');
+    if (hbId) hbId.textContent = routeKey || '—';
+    const iconEl = hardBlockView.querySelector('#hard-block-icon');
+    const titleEl = hardBlockView.querySelector('#hard-block-title');
+    const msgEl = hardBlockView.querySelector('#hard-block-message');
+    const hintEl = hardBlockView.querySelector('#hard-block-hint');
+    if (isTrialPending) {
+        if (iconEl) iconEl.textContent = '⏳';
+        if (titleEl) {
+            titleEl.textContent = 'Очаква проверка на безплатния период';
+            titleEl.style.color = '#1d4ed8';
+        }
+        if (msgEl) {
+            msgEl.textContent = 'Регистрацията на входа е успешна. Поради съвпадение на адресни данни с друга регистрация е необходима кратка проверка за правото на безплатен двумесечен период. Защитените финансови и административни функции остават временно блокирани до решение.';
+        }
+        if (hintEl) {
+            hintEl.textContent = 'Достъпът ще се активира автоматично при одобрение на проверката или незабавно при плащане на абонамент с основание Вашия ID код.';
+        }
+    } else {
+        if (iconEl) iconEl.textContent = '🔒';
+        if (titleEl) {
+            titleEl.textContent = 'Достъпът до входа е спрян';
+            titleEl.style.color = '#e74c3c';
+        }
+        if (msgEl) {
+            msgEl.textContent = 'Абонаментът или пробният период за този вход е изтекъл. Достъпът до всички данни е временно блокиран до подновяване.';
+        }
+        if (hintEl) {
+            hintEl.textContent = 'За да възстановите достъпа, извършете плащане и посочете вашия ID код като основание. Данните се пазят 6 месеца след пълно спиране.';
+        }
+    }
+    return true;
+}
+
+function clearProtectedFinancialDomOnBlock_(routeKey, isHardBlocked, subscriptionStatus) {
     purgeFinancialMaterializedCache_();
-    const label = isHardBlocked ? 'Достъпът е спрян' : 'Скрит (неплатен абонамент)';
+    const subSt = String(subscriptionStatus || (routeKey ? sessionStorage.getItem('subscriptionStatus_' + routeKey) : '') || '');
+    const isTrialPending = subSt === 'TRIAL_VERIFICATION_PENDING';
+    const label = isTrialPending
+        ? 'Очаква проверка на безплатния период'
+        : (isHardBlocked ? 'Достъпът е спрян' : 'Скрит (неплатен абонамент)');
     const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     setText('dash-debts', '—');
     setText('dash-balance', '—');
@@ -287,10 +331,13 @@ function clearProtectedFinancialDomOnBlock_(routeKey, isHardBlocked) {
     setText('dash-credit-trend', label);
     const breakdownEl = document.getElementById('dash-debts-breakdown');
     if (breakdownEl) { breakdownEl.innerHTML = ''; breakdownEl.style.display = 'none'; }
-    setText('saldo', isHardBlocked ? 'Спрян достъп' : 'Скрит');
+    setText('saldo', isTrialPending ? 'Очаква проверка' : (isHardBlocked ? 'Спрян достъп' : 'Скрит'));
     const tBody = document.getElementById('tableBody');
     if (tBody) {
-        tBody.innerHTML = `<tr><td colspan="14" style="text-align:center; color:#e74c3c;">⚠️ ${isHardBlocked ? 'Достъпът е напълно спрян поради неплатен абонамент.' : 'Информацията е скрита поради неплатен абонамент.'}</td></tr>`;
+        const tableMsg = isTrialPending
+            ? '⏳ Очаква проверка на безплатния период. Защитените финансови данни са временно блокирани до решение.'
+            : (isHardBlocked ? '⚠️ Достъпът е напълно спрян поради неплатен абонамент.' : '⚠️ Информацията е скрита поради неплатен абонамент.');
+        tBody.innerHTML = `<tr><td colspan="14" style="text-align:center; color:${isTrialPending ? '#1d4ed8' : '#e74c3c'};">${tableMsg}</td></tr>`;
     }
     const repEl = document.getElementById('report-content');
     if (repEl) repEl.innerHTML = '';
@@ -311,13 +358,7 @@ function clearProtectedFinancialDomOnBlock_(routeKey, isHardBlocked) {
         if (homeView) { homeView.classList.remove('active'); homeView.classList.add('hidden'); }
         const reportView = document.getElementById('view-monthly-report');
         if (reportView) { reportView.classList.remove('active'); reportView.classList.add('hidden'); }
-        const hardBlockView = document.getElementById('view-hard-blocked');
-        if (hardBlockView) {
-            hardBlockView.classList.remove('hidden');
-            hardBlockView.classList.add('active');
-            const hbId = hardBlockView.querySelector('#hard-block-id');
-            if (hbId) hbId.textContent = routeKey;
-        }
+        renderHardBlockedScreen_(routeKey, subSt);
     }
 }
 
@@ -347,7 +388,7 @@ function attachEntranceSubscriptionWatcher_(routeKey) {
                 sessionStorage.setItem('isHardBlocked_' + routeKey, gateEval.isHardBlocked ? 'true' : 'false');
                 sessionStorage.setItem('subscriptionStatus_' + routeKey, gateEval.status || '');
                 if (gateEval.isHardBlocked || (gateEval.isSoftBlocked && !isEntranceAdminLoggedIn_(routeKey))) {
-                    clearProtectedFinancialDomOnBlock_(routeKey, gateEval.isHardBlocked);
+                    clearProtectedFinancialDomOnBlock_(routeKey, gateEval.isHardBlocked, gateEval.status);
                 }
             }, () => { /* ignore transient listener error */ });
         } catch (e) { /* best-effort live watcher */ }
@@ -445,7 +486,8 @@ const SUPER_ADMIN_POST_ACTIONS_ = new Set([
     'closureGetStatusV1', 'closureExportPackageV1', 'closureDownloadExportV1',
     'closureRequestChallengeV1', 'closureConfirmRequestV1', 'closureCancelRequestV1',
     'closureSuperAdminStatusV1', 'closureSuperAdminReopenV1', 'closureSuperAdminLegalHoldV1',
-    'closureAdvanceWorkerTickV1', 'closurePurgeWorkerTickV1'
+    'closureAdvanceWorkerTickV1', 'closurePurgeWorkerTickV1',
+    'listTrialVerificationsV1', 'resolveTrialVerificationV1'
 ]);
 
 function handleSuperSessionRejection_(result) {
@@ -481,7 +523,7 @@ async function fetchAdminFinancialBundleV1_(routeKey) {
         const data = await res.json();
         if (!data || !data.success) {
             handleSuperSessionRejection_(data);
-            if (data && data.isHardBlocked) clearProtectedFinancialDomOnBlock_(routeKey, true);
+            if (data && data.isHardBlocked) clearProtectedFinancialDomOnBlock_(routeKey, true, data.subscriptionStatus || '');
             return null;
         }
         return data;
@@ -686,7 +728,7 @@ async function fetchAdminMonthlyReportV3_(routeKey, period) {
         const data = await res.json();
         if (!data || !data.success) {
             handleSuperSessionRejection_(data);
-            if (data && data.isHardBlocked) clearProtectedFinancialDomOnBlock_(routeKey, true);
+            if (data && data.isHardBlocked) clearProtectedFinancialDomOnBlock_(routeKey, true, data.subscriptionStatus || '');
             return null;
         }
         return data;
@@ -887,6 +929,9 @@ function evaluateSubscriptionGateClient_(gate, nowDate) {
         return { stale: true, isSoftBlocked: false, isHardBlocked: false, status: 'STALE_TTL' };
     }
     if (gate.policyStatus === 'MANUAL_BLOCKED') return { stale: false, isSoftBlocked: true, isHardBlocked: true, status: 'HARD_BLOCKED' };
+    if (gate.policyStatus === 'TRIAL_VERIFICATION_PENDING' || gate.status === 'TRIAL_VERIFICATION_PENDING') {
+        return { stale: false, isSoftBlocked: true, isHardBlocked: true, status: 'TRIAL_VERIFICATION_PENDING' };
+    }
     if (gate.policyStatus === 'LIFETIME') return { stale: false, isSoftBlocked: false, isHardBlocked: false, status: 'LIFETIME' };
     let todayYmd = '';
     try {
@@ -2250,19 +2295,19 @@ window.enterEntrance = async function () {
 
         if (info.isHardBlocked) {
             hideLoading();
+            sessionStorage.setItem("isSoftBlocked_" + currentRouteKey, info.isSoftBlocked ? "true" : "false");
+            sessionStorage.setItem("isHardBlocked_" + currentRouteKey, "true");
+            sessionStorage.setItem("subscriptionStatus_" + currentRouteKey, info.subscriptionStatus || "");
             // Показваме заключен екран вместо на екрана за избор на вход
             document.documentElement.classList.remove('direct-entrance-route');
             document.getElementById('view-selector').classList.remove('active');
             document.getElementById('view-selector').classList.add('hidden');
-            const hardBlockView = document.getElementById('view-hard-blocked');
-            if (hardBlockView) {
-                hardBlockView.classList.remove('hidden');
-                hardBlockView.classList.add('active');
-                const hbId = hardBlockView.querySelector('#hard-block-id');
-                if (hbId) hbId.textContent = currentRouteKey;
-            } else {
+            if (!renderHardBlockedScreen_(currentRouteKey, info.subscriptionStatus || "")) {
                 // Фалбак ако няма специален елемент
-                showToast(`⚠️ Достъпът е спрян поради изтекъл абонамент. (При превод задължително посочете ID: ${currentRouteKey})`, "error");
+                const fallbackMsg = info.subscriptionStatus === 'TRIAL_VERIFICATION_PENDING'
+                    ? `⏳ Очаква проверка на безплатния период. (При плащане на абонамент посочете ID: ${currentRouteKey})`
+                    : `⚠️ Достъпът е спрян поради изтекъл абонамент. (При превод задължително посочете ID: ${currentRouteKey})`;
+                showToast(fallbackMsg, "error");
             }
             if (btn) {
                 btn.textContent = originalText;
@@ -5285,6 +5330,7 @@ async function showSuperAdminDashboard() {
     }
 
     loadSuperAdminEntrances();
+    loadSuperAdminTrialVerifications();
     loadSuperExceptions();
 }
 
@@ -5448,9 +5494,12 @@ window._superAdminEntrancesCache = [];
 
 function getSuperAdminSubStatusMeta_(ent) {
     const st = ent.subscriptionStatus || (ent.validUntil === '2000-01-01' ? 'HARD_BLOCKED' : 'PAID_ACTIVE');
-    const stColor = st === 'HARD_BLOCKED' ? '#fa5252' : (st === 'PAID_GRACE_7D' ? '#f59e0b' : '#4ade80');
+    const stColor = st === 'HARD_BLOCKED'
+        ? '#fa5252'
+        : (st === 'TRIAL_VERIFICATION_PENDING' ? '#2563eb' : (st === 'PAID_GRACE_7D' ? '#f59e0b' : '#4ade80'));
     const stLabelMap = {
         TRIAL_FULL: 'Пробен (2 мес.)',
+        TRIAL_VERIFICATION_PENDING: 'Очаква проверка на безплатния период',
         PAID_ACTIVE: 'Активен',
         PAID_GRACE_7D: 'Гратис (7 дн.)',
         HARD_BLOCKED: 'Спрян',
@@ -5531,8 +5580,10 @@ function renderSuperAdminEntrancesTable_(query) {
 
         const tdValid = document.createElement("td");
         tdValid.style.padding = "8px";
-        tdValid.style.color = st === 'HARD_BLOCKED' ? 'red' : 'inherit';
-        tdValid.textContent = ent.validUntil === '2000-01-01' ? 'Блокиран' : (ent.validUntil || '---');
+        tdValid.style.color = st === 'HARD_BLOCKED' ? 'red' : (st === 'TRIAL_VERIFICATION_PENDING' ? '#1d4ed8' : 'inherit');
+        tdValid.textContent = st === 'TRIAL_VERIFICATION_PENDING'
+            ? 'Очаква проверка'
+            : (ent.validUntil === '2000-01-01' ? 'Блокиран' : (ent.validUntil || '---'));
 
         const tdStatus = document.createElement("td");
         tdStatus.style.padding = "8px";
@@ -5606,11 +5657,169 @@ async function loadSuperAdminEntrances() {
         }
         const searchInput = document.getElementById("superAccessSearchInput");
         renderSuperAdminEntrancesTable_(searchInput ? searchInput.value : "");
+        if (Array.isArray(window._superAdminTrialVerificationsCache)) {
+            renderSuperAdminTrialVerificationsTable_(window._superAdminTrialVerificationsCache);
+        }
     } else {
         window._superAdminEntrancesCache = [];
         tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;">Грешка при зареждане.</td></tr>';
     }
 }
+
+window._superAdminTrialVerificationsCache = [];
+
+function renderSuperAdminTrialVerificationsTable_(items) {
+    const tbody = document.getElementById("superAdminTrialVerificationsList");
+    const countEl = document.getElementById("superAdminTrialVerificationsCount");
+    if (!tbody) return;
+    const list = Array.isArray(items) ? items : [];
+    if (countEl) {
+        countEl.textContent = list.length === 0
+            ? "Няма чакащи заявки за проверка."
+            : `Чакащи за решение: ${list.length}`;
+    }
+    tbody.innerHTML = '';
+    if (list.length === 0) {
+        const emptyTr = document.createElement("tr");
+        const emptyTd = document.createElement("td");
+        emptyTd.colSpan = 3;
+        emptyTd.style.cssText = "text-align:center; padding:10px; color:#64748b;";
+        emptyTd.textContent = "Няма чакащи проверки на безплатен период.";
+        emptyTr.appendChild(emptyTd);
+        tbody.appendChild(emptyTr);
+        return;
+    }
+
+    const byId = new Map();
+    (Array.isArray(window._superAdminEntrancesCache) ? window._superAdminEntrancesCache : []).forEach(ent => {
+        if (ent && ent.id) byId.set(String(ent.id), ent);
+    });
+
+    list.forEach(item => {
+        const rk = String(item.routeKey || '');
+        const ent = byId.get(rk) || null;
+        const tr = document.createElement("tr");
+        tr.style.borderBottom = "1px solid rgba(30,64,175,0.12)";
+
+        const tdInfo = document.createElement("td");
+        tdInfo.style.padding = "6px";
+        const nameB = document.createElement("b");
+        nameB.textContent = ent && ent.name ? ent.name : rk;
+        tdInfo.appendChild(nameB);
+        const idLine = document.createElement("div");
+        idLine.style.cssText = "font-family:monospace; font-size:11px; color:#334155;";
+        idLine.textContent = rk;
+        tdInfo.appendChild(idLine);
+        if (ent && ent.adminEmail) {
+            const emailLine = document.createElement("div");
+            emailLine.style.cssText = "font-size:11px; color:#64748b;";
+            emailLine.textContent = ent.adminEmail;
+            tdInfo.appendChild(emailLine);
+        }
+
+        const tdDate = document.createElement("td");
+        tdDate.style.cssText = "padding:6px; font-size:11px; color:#475569; white-space:nowrap;";
+        tdDate.textContent = item.createdAtUtc ? String(item.createdAtUtc).slice(0, 16).replace('T', ' ') : '—';
+
+        const tdAct = document.createElement("td");
+        tdAct.style.cssText = "padding:6px; display:flex; flex-direction:column; gap:4px;";
+
+        const btnApprove = document.createElement("button");
+        btnApprove.type = "button";
+        btnApprove.className = "admin-btn small";
+        btnApprove.style.cssText = "background:#16a34a; color:white; padding:4px 8px; font-size:11px; margin:0; width:auto;";
+        btnApprove.textContent = "✅ Одобри (различен вход)";
+        btnApprove.addEventListener("click", () => resolveSuperAdminTrialVerification(rk, 'APPROVE_DIFFERENT_ENTRANCE', btnApprove));
+
+        const btnReject = document.createElement("button");
+        btnReject.type = "button";
+        btnReject.className = "admin-btn small";
+        btnReject.style.cssText = "background:#dc2626; color:white; padding:4px 8px; font-size:11px; margin:0; width:auto;";
+        btnReject.textContent = "⛔ Откажи (същият вход)";
+        btnReject.addEventListener("click", () => resolveSuperAdminTrialVerification(rk, 'REJECT_SAME_ENTRANCE', btnReject));
+
+        tdAct.append(btnApprove, btnReject);
+        tr.append(tdInfo, tdDate, tdAct);
+        tbody.appendChild(tr);
+    });
+}
+
+window.loadSuperAdminTrialVerifications = async function () {
+    const tbody = document.getElementById("superAdminTrialVerificationsList");
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:10px; color:#64748b;">Зареждане...</td></tr>';
+    }
+    try {
+        const result = await apiCall('listTrialVerificationsV1', {
+            superSessionToken: getSuperSessionToken_(),
+            status: 'PENDING'
+        });
+        if (handleSuperSessionRejection_(result)) return;
+        if (result && result.success && Array.isArray(result.items)) {
+            window._superAdminTrialVerificationsCache = result.items.slice();
+            renderSuperAdminTrialVerificationsTable_(window._superAdminTrialVerificationsCache);
+        } else {
+            window._superAdminTrialVerificationsCache = [];
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:10px; color:#dc2626;">Грешка при зареждане на проверките.</td></tr>';
+            }
+        }
+    } catch (e) {
+        window._superAdminTrialVerificationsCache = [];
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:10px; color:#dc2626;">Проблем при комуникация със сървъра.</td></tr>';
+        }
+    }
+};
+
+window.resolveSuperAdminTrialVerification = async function (routeKey, decision, btn) {
+    const isApprove = decision === 'APPROVE_DIFFERENT_ENTRANCE';
+    const actionLabel = isApprove
+        ? 'ОДОБРЯВАНЕ на безплатен 2-месечен период (потвърден различен физически вход)'
+        : 'ОТКАЗ на повторен безплатен период (потвърден същият физически вход)';
+    const reason = prompt(`Решение за вход ${routeKey}:\n${actionLabel}\n\nВъведете одитна причина (минимум 3 символа):`);
+    if (reason === null) return;
+    const trimmedReason = String(reason || '').trim();
+    if (trimmedReason.length < 3) {
+        showToast("Изисква се основание за одитния запис (минимум 3 символа).", "error");
+        return;
+    }
+    const oldText = btn ? btn.textContent : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Обработка...";
+    }
+    try {
+        const result = await apiCall('resolveTrialVerificationV1', {
+            superSessionToken: getSuperSessionToken_(),
+            targetId: routeKey,
+            decision: decision,
+            reason: trimmedReason
+        });
+        if (handleSuperSessionRejection_(result)) return;
+        if (result && result.success) {
+            if (result.alreadyResolved) {
+                showToast(`ℹ️ Заявката за ${routeKey} вече е решена (${result.decision || result.status}).`, "info");
+            } else if (isApprove) {
+                const until = result.validUntil || result.trialUntil || '';
+                showToast(`✅ Одобрено за ${routeKey}! Достъп активен${until ? (' до ' + until) : ''}.`, "success");
+            } else {
+                showToast(`⛔ Отказът е записан за ${routeKey} (без повторен безплатен период).`, "success");
+            }
+            loadSuperAdminTrialVerifications();
+            loadSuperAdminEntrances();
+        } else {
+            showToast((result && result.error) || "Грешка при запис на решението.", "error");
+        }
+    } catch (e) {
+        showToast("Проблем при комуникация със сървъра.", "error");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = oldText;
+        }
+    }
+};
 
 window.manageSub = async function (targetId, subAction) {
     if (!confirm(`Сигурни ли сте, че искате да промените достъпа на ID: ${targetId}?`)) return;

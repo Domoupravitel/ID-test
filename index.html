@@ -121,7 +121,7 @@
     </noscript>
     <link rel="stylesheet" href="style.css?v=1795026000005">
         <script src="firestore-client.js" defer></script>
-        <script src="app.js?v=t2-only-e9fe53c46d06a523" defer></script>
+        <script src="app.js?v=v124-trial-verify-20261213" defer></script>
         <script src="recurring-expenses.js" defer></script>
         <script src="fin01-payment.js" defer></script>
         <script src="maintenance-ledger.js?v=1795026000002" defer></script>
@@ -1900,6 +1900,35 @@
                     съобщение</button>
             </div>
 
+            <!-- Section 3b: Trial Verification Queue -->
+            <div class="admin-section" id="superAdminTrialVerificationsSection"
+                style="background: #eff6ff; border: 1px solid #93c5fd; border-radius: 8px; padding: 15px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h3 style="color: #1d4ed8; margin:0;">⏳ Проверки на безплатен период</h3>
+                    <button type="button" id="refreshTrialVerificationsBtn" class="admin-btn secondary small"
+                        style="padding:5px 10px; font-size:12px; margin:0; width:auto;"
+                        onclick="loadSuperAdminTrialVerifications()">🔄 Обнови</button>
+                </div>
+                <p class="subtitle" style="margin: 8px 0 10px; font-size: 12px;">
+                    Регистрации със съвпадащи адресни данни, изчакващи решение за еднократния 2-месечен безплатен период.
+                </p>
+                <div id="superAdminTrialVerificationsCount" style="font-size:12px; color:#1e40af; font-weight:600; margin-bottom:8px;"></div>
+                <div style="overflow-x: auto; max-height: 240px;">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;">
+                        <thead>
+                            <tr style="border-bottom: 1px solid rgba(30,64,175,0.2); background:#dbeafe;">
+                                <th style="padding: 6px;">Вход / ID</th>
+                                <th style="padding: 6px;">Дата</th>
+                                <th style="padding: 6px;">Решение</th>
+                            </tr>
+                        </thead>
+                        <tbody id="superAdminTrialVerificationsList">
+                            <tr><td colspan="3" style="text-align:center; padding:10px; color:#64748b;">Зареждане...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <!-- Section 4: Access Control -->
             <div class="admin-section">
                 <h3>🔒 Управление на достъпа</h3>
@@ -2280,9 +2309,9 @@
         <!-- ============================================== -->
         <div id="view-hard-blocked" class="view-panel hidden">
             <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:60vh; padding:30px; text-align:center;">
-                <div style="font-size:64px; margin-bottom:20px;">🔒</div>
-                <h2 style="color:#e74c3c; margin-bottom:12px;">Достъпът до входа е спрян</h2>
-                <p style="color:#555; max-width:480px; line-height:1.6; margin-bottom:20px;">
+                <div id="hard-block-icon" style="font-size:64px; margin-bottom:20px;">🔒</div>
+                <h2 id="hard-block-title" style="color:#e74c3c; margin-bottom:12px;">Достъпът до входа е спрян</h2>
+                <p id="hard-block-message" style="color:#555; max-width:480px; line-height:1.6; margin-bottom:20px;">
                     Абонаментът или пробният период за този вход е изтекъл.<br>
                     Достъпът до всички данни е временно блокиран до подновяване.
                 </p>
@@ -2290,7 +2319,7 @@
                     <div style="font-size:12px; color:#856404; text-transform:uppercase; letter-spacing:1px; margin-bottom:8px;">Основание за плащане (вашият ID):</div>
                     <div id="hard-block-id" style="font-size:22px; font-weight:700; color:#d32f2f; letter-spacing:2px;">—</div>
                 </div>
-                <p style="color:#888; font-size:13px; max-width:420px; margin-bottom:24px;">
+                <p id="hard-block-hint" style="color:#888; font-size:13px; max-width:420px; margin-bottom:24px;">
                     За да възстановите достъпа, извършете плащане и посочете вашия ID код като основание.<br>
                     Данните се пазят 6 месеца след пълно спиране.
                 </p>
