@@ -39,10 +39,11 @@ async function maintenanceReadBalance_(context) {
 async function maintenanceRefreshSummary_() {
     const context=captureFinancialOperationContext(),target=document.getElementById('maintenanceSourceSummary');
     if(!target)return;
+    const card=document.getElementById('dash-maintenance-balance');if(card)card.textContent='—';
     const flag=(typeof window!=='undefined'&&window._projFlags&&window._projFlags.FIN_MAINTENANCE_BALANCE)||'OFF';
     if((flag==='ON'||flag==='PARITY')&&typeof window.readFinancialManifestBundleV2_==='function'){
         try{
-            const bundle=await window.readFinancialManifestBundleV2_(context.routeKey,{dashboard:true});
+            const bundle=await window.readFinancialManifestBundleV2_(context.routeKey,{dashboard:true,requireCurrent:flag==='ON'});
             if(!isFinancialOperationContextCurrent(context))return;
             const mb=bundle&&bundle.maintenanceBalance;
             if(mb&&mb.active===true&&Number.isSafeInteger(mb.availableCents)){
@@ -59,7 +60,8 @@ async function maintenanceRefreshSummary_() {
             if(mb&&mb.active===false&&flag==='ON'){
                 target.textContent='Наличността не е потвърдена.';maintenanceRenderPending_();return;
             }
-        }catch(e){/* fall through to legacy */}
+        }catch(e){if(flag==='ON'&&isFinancialOperationContextCurrent(context)){target.textContent='Поддръжка: наличността не е потвърдена.';return;}}
+        if(flag==='ON'){if(isFinancialOperationContextCurrent(context))target.textContent='Поддръжка: наличността не е потвърдена.';return;}
     }
     target.textContent='Наличността не е потвърдена.';
     try{const result=await maintenanceReadBalance_(context);maintenanceDisplay_(result,target);maintenanceRenderPending_();}

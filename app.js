@@ -490,6 +490,23 @@ async function fetchAdminFinancialBundleV1_(routeKey) {
     }
 }
 
+function isFinancialManifestCurrentUI_(m) {
+    return Boolean(m && m.freshnessStatus === 'CURRENT' &&
+        Number(m.publishedMutationGeneration) >= 1 && Number(m.publishedFinancialEpoch) >= 1 &&
+        Number.isFinite(Number(m.publishedMutationGeneration)) && Number.isFinite(Number(m.publishedFinancialEpoch)) &&
+        Number(m.publishedMutationGeneration) === Number(m.latestMutationGeneration) &&
+        Number(m.publishedFinancialEpoch) === Number(m.latestAuthoritativeEpoch));
+}
+function renderDashboardUnavailable_(loading) {
+    for (const id of (loading ? ['dash-debts','dash-balance','dash-credit-balance','dash-maintenance-balance'] : ['dash-debts','dash-balance','dash-credit-balance'])) {
+        const el=document.getElementById(id);if(el)el.textContent='—';
+    }
+    for (const id of ['dash-debts-trend','dash-balance-trend','dash-credit-trend']) {
+        const el=document.getElementById(id);if(el)el.textContent=loading?'Зареждане…':'Данните не са потвърдени.';
+    }
+    const breakdown=document.getElementById('dash-debts-breakdown');if(breakdown){breakdown.textContent='';breakdown.style.display='none';}
+}
+
 async function readFinancialManifestBundleV2_(routeKey, opts) {
     const options = opts || {};
     const needDashboard = options.dashboard !== false;
@@ -509,10 +526,10 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
         const hasDash = !needDashboard || Boolean(cached.dashboard);
         const hasExtSum = !needExternalSummary || Boolean(cached.externalUnitsSummary);
         const hasExtRows = !needExternalRows || Boolean(cached.externalUnitsReconstructed);
-        if (hasDash && hasExtSum && hasExtRows) return cached;
+        if (hasDash && hasExtSum && hasExtRows && (!options.requireCurrent || isFinancialManifestCurrentUI_(cached.manifest))) return cached;
     }
 
-    const inFlightKey = `${routeKey}|${needDashboard ? 1 : 0}|${needExternalSummary ? 1 : 0}|${needExternalRows ? 1 : 0}`;
+    const inFlightKey = `${routeKey}|${needDashboard ? 1 : 0}|${needExternalSummary ? 1 : 0}|${needExternalRows ? 1 : 0}|${options.requireCurrent ? 1 : 0}`;
     if (!forceRefresh && window._finMatInFlight_ && window._finMatInFlight_.key === inFlightKey) {
         return window._finMatInFlight_.promise;
     }
@@ -522,6 +539,7 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
     if (isSoft && isAdmin) {
         const adminBundle = await fetchAdminFinancialBundleV1_(routeKey);
         if (!adminBundle || !adminBundle.success) return null;
+        if (options.requireCurrent && !isFinancialManifestCurrentUI_(adminBundle.manifest)) return null;
         if (adminBundle.manifest && adminBundle.manifest.freshnessStatus && adminBundle.manifest.freshnessStatus !== 'CURRENT') {
             showProjectionFreshnessBanner_(adminBundle.manifest.freshnessStatus, 'Финансови данни');
         }
@@ -549,6 +567,7 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
         if (m.contractVersion !== 1 || m.routeKey !== routeKey || !m.parts) return null;
 
         const freshness = m.freshnessStatus || 'UNVERIFIED';
+        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) {showProjectionFreshnessBanner_(freshness, 'Финансови данни');return null;}
         if (freshness !== 'CURRENT') {
             showProjectionFreshnessBanner_(freshness === 'DIRTY_IN_FLIGHT' || freshness === 'RECOMPUTING' ? 'PENDING' : freshness, 'Финансови данни');
         } else {
@@ -740,13 +759,14 @@ async function readMaterializedMonthlyReportV3_(routeKey, period, opts) {
     const now = Date.now();
     const cached = window._finMatMonthlyCache_ && window._finMatMonthlyCache_[cacheKey];
     if (!options.forceRefresh && cached && (now - cached.fetchedAt) < 15000) {
-        return cached.result;
+        if (!options.requireCurrent || isFinancialManifestCurrentUI_(cached.result && cached.result.manifest)) return cached.result;
     }
 
     // Admin grace-period fallback during SOFT_BLOCKED (POST PIN-gated, zero recalculation!)
     if (isSoft && isAdmin) {
         const adminRes = await fetchAdminMonthlyReportV3_(routeKey, period);
         if (!adminRes || !adminRes.success || !adminRes.data) return null;
+        if (options.requireCurrent && !isFinancialManifestCurrentUI_(adminRes.manifest)) return null;
         const fresh = (adminRes.manifest && adminRes.manifest.freshnessStatus) || 'CURRENT';
         if (fresh !== 'CURRENT') showProjectionFreshnessBanner_(fresh, 'Месечен отчет');
         else showProjectionFreshnessBanner_('CURRENT');
@@ -775,6 +795,10 @@ async function readMaterializedMonthlyReportV3_(routeKey, period, opts) {
             m = mSnap.data() || {};
         }
         if (m.contractVersion !== 1 || m.routeKey !== routeKey || !m.parts || !m.parts.monthlyReports) return null;
+        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) {
+            showProjectionFreshnessBanner_(m.freshnessStatus || 'UNVERIFIED', 'Месечен отчет');
+            return null;
+        }
 
         const partDocId = m.parts.monthlyReports[period];
         if (!partDocId) return null;
@@ -797,6 +821,7 @@ async function readMaterializedMonthlyReportV3_(routeKey, period, opts) {
         }
 
         const freshness = m.freshnessStatus || 'UNVERIFIED';
+        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) return null;
         if (freshness !== 'CURRENT') {
             showProjectionFreshnessBanner_(freshness === 'DIRTY_IN_FLIGHT' || freshness === 'RECOMPUTING' ? 'PENDING' : freshness, 'Месечен отчет');
         } else {
@@ -2540,6 +2565,7 @@ async function loadDashboardFromFirebase(routeKey) {
 
 async function loadDashboardData() {
     const requestContext = captureRouteRequestContext();
+    renderDashboardUnavailable_(true);
     try {
         // Ensure feature flags are hydrated BEFORE maintenanceRefreshSummary_ or dashboard read
         // so neither card can race into a slow legacy GAS fallback!
@@ -2563,8 +2589,9 @@ async function loadDashboardData() {
         let matBundle = null;
 
         if (dashFlag === 'ON') {
-            matBundle = await readFinancialManifestBundleV2_(currentRouteKey, { dashboard: true });
+            matBundle = await readFinancialManifestBundleV2_(currentRouteKey, { dashboard: true, requireCurrent: true });
             throwIfStaleRouteRequestContext(requestContext);
+            if (!matBundle || !matBundle.dashboard || !isFinancialManifestCurrentUI_(matBundle.manifest)) throw new Error('Финансовите данни не са потвърдени.');
         } else if (dashFlag === 'PARITY') {
             const [matRes, legDash, legExt] = await Promise.all([
                 readFinancialManifestBundleV2_(currentRouteKey, { dashboard: true }).catch(() => null),
@@ -2708,6 +2735,7 @@ async function loadDashboardData() {
             }
         } else {
             const errMsg = result?.error || "Неуспешно зареждане на обобщените данни.";
+            renderDashboardUnavailable_(false);
             console.error("Dashboard data load failed:", errMsg);
             document.getElementById('dash-debts-trend').textContent = "Грешка при зареждане";
             document.getElementById('dash-balance-trend').textContent = "Грешка при зареждане";
@@ -2715,6 +2743,7 @@ async function loadDashboardData() {
         }
     } catch (err) {
         if (isStaleRouteRequestError(err)) return;
+        renderDashboardUnavailable_(false);
         console.error("Critical error in loadDashboardData:", err);
     }
 }
@@ -6258,7 +6287,7 @@ async function loadMonthlyReportFromFirebase(routeKey, period) {
 
   // STAGE 2C.3 CUTOVER (ON): Direct Firestore read of precomputed monthlyReportSummaryV3 — 0 GAS calls!
   if (flagMode === 'ON') {
-    const matRes = await readMaterializedMonthlyReportV3_(routeKey, period);
+    const matRes = await readMaterializedMonthlyReportV3_(routeKey, period, {requireCurrent: true});
     if (matRes && matRes.permissionDenied) {
       return { success: false, error: 'Достъпът до финансовия отчет е ограничен поради неплатен абонамент.' };
     }
@@ -6266,8 +6295,9 @@ async function loadMonthlyReportFromFirebase(routeKey, period) {
       if (Array.isArray(matRes.viewData.data.availablePeriods) && matRes.viewData.data.availablePeriods.length) {
         populateAvailableReportPeriodsList_(matRes.viewData.data.availablePeriods);
       }
-      return matRes.viewData;
+      if (isFinancialManifestCurrentUI_(matRes.manifest)) return matRes.viewData;
     }
+    return {success:false,error:'Месечният отчет не е актуален или още не е потвърден.',freshnessStatus:matRes?.manifest?.freshnessStatus || 'UNVERIFIED'};
   }
 
   // SHADOW / PARITY: non-blocking background read to verify eurocent parity against legacy
@@ -10084,7 +10114,7 @@ window.loadExternalUnitsData = async function(silent) {
             try {
             if (privateSettings && privateSettings.financialStatus === 'CONFLICT') throw new Error('EXT_UNIT_PRIVATE_RENT_CONFLICT: ' + privateSettings.settingsDiagnostics.map(d => d.message).join(' '));
             if (extFlag === 'ON') {
-                const matBundle = await readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true });
+                const matBundle = await readFinancialManifestBundleV2_(routeKey, { dashboard: false, externalSummary: true, externalRows: true, requireCurrent: true });
                 assertCurrent();
                 if (matBundle && matBundle.externalUnitsReconstructed && matBundle.externalUnitsReconstructed.success) {
                     res = Object.assign({ _fromPrecomputed: true }, matBundle.externalUnitsReconstructed);
