@@ -2406,23 +2406,6 @@
                     <div style="font-size: 11px; color: #92400e; margin-top: 2px;">Отделно от оперативния баланс — дял от взет кредит на входа, който предстои да се погаси.</div>
                 </div>
 
-                <!-- Справка от период до период -->
-                <div class="card" style="margin: 12px 0; padding: 14px 16px;">
-                    <div style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;" onclick="document.getElementById('aptRangeReportBody').style.display = document.getElementById('aptRangeReportBody').style.display === 'none' ? 'block' : 'none';">
-                        <strong style="font-size: 14px;">📊 Справка от период до период</strong>
-                        <span style="font-size: 12px; color: #888;">разгъни ▾</span>
-                    </div>
-                    <div id="aptRangeReportBody" style="display:none; margin-top: 12px;">
-                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                            <select id="aptRangeFrom" class="admin-input" style="flex:1; min-width:110px;"></select>
-                            <span style="font-size:12px; color:#888;">до</span>
-                            <select id="aptRangeTo" class="admin-input" style="flex:1; min-width:110px;"></select>
-                            <button class="admin-btn" style="white-space:nowrap;" onclick="calcApartmentRangeReport()">Изчисли</button>
-                        </div>
-                        <div id="aptRangeReportResult" style="margin-top: 10px; font-size: 13px;"></div>
-                    </div>
-                </div>
-
                 <!-- Individual Apartment Notice Banner -->
                 <div id="individualAptNotice"
                     style="display:none; margin-bottom: 24px; background: #fff9db; border: 1px solid #fab005; color: #856404; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); animation: pulse 2s infinite ease-in-out;">

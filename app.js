@@ -132,6 +132,10 @@ window._projFlags = {
 window._adminConfigCache = null;
 window._finMatCache_ = null;
 window._finMatMonthlyCache_ = Object.create(null);
+window._finMatAptCache_ = Object.create(null);
+window._finMatAptDocCache_ = Object.create(null);
+window._lastVerifiedApartmentData_ = null;
+window._adminTabLoadedRevision_ = Object.create(null);
 window._finMatParityLog_ = [];
 window._entranceSubUnsub_ = null;
 window._stage2c2BootstrapCache_ = window._stage2c2BootstrapCache_ || Object.create(null);
@@ -234,6 +238,10 @@ function purgeAdminConfigCache_() {
 function purgeFinancialMaterializedCache_(preserveBootstrap) {
     window._finMatCache_ = null;
     window._finMatMonthlyCache_ = Object.create(null);
+    window._finMatAptCache_ = Object.create(null);
+    window._finMatAptDocCache_ = Object.create(null);
+    window._lastVerifiedApartmentData_ = null;
+    window._adminTabLoadedRevision_ = Object.create(null);
     if (!preserveBootstrap) window._stage2c2BootstrapCache_ = Object.create(null);
     window._publicExtUnitStatements_ = [];
     window._cachedExternalUnits = [];
@@ -548,8 +556,55 @@ function renderDashboardUnavailable_(loading) {
     }
     const breakdown=document.getElementById('dash-debts-breakdown');if(breakdown){breakdown.textContent='';breakdown.style.display='none';}
 }
+function validateFinancialManifestV2_(m, routeKey) {
+    if (!m || typeof m !== 'object' || !routeKey) {
+        return { ok: false, status: 'UNVERIFIED', reason: 'MISSING_MANIFEST' };
+    }
+    if (Number(m.contractVersion) !== 1 || m.routeKey !== routeKey || !m.parts || typeof m.parts !== 'object') {
+        return { ok: false, status: 'UNVERIFIED', reason: 'CONTRACT_OR_TENANT_MISMATCH' };
+    }
+    const projSt = String(m.projectionStatus || '').trim();
+    if (projSt === 'UNVERIFIED' || projSt === 'FAILED' || projSt === 'STALE') {
+        return { ok: false, status: projSt, reason: 'PROJECTION_STATUS_' + projSt };
+    }
+    const freshness = String(m.freshnessStatus || '').trim();
+    if (freshness !== 'CURRENT') {
+        const bannerStatus = (freshness === 'DIRTY_IN_FLIGHT' || freshness === 'RECOMPUTING')
+            ? 'PENDING'
+            : (freshness || 'UNVERIFIED');
+        return { ok: false, status: bannerStatus, reason: 'NON_CURRENT_MANIFEST:' + (freshness || 'MISSING') };
+    }
+    const pubGen = Number(m.publishedMutationGeneration);
+    const pubEpoch = Number(m.publishedFinancialEpoch);
+    if (!Number.isSafeInteger(pubGen) || pubGen <= 0 || !Number.isSafeInteger(pubEpoch) || pubEpoch <= 0) {
+        return { ok: false, status: 'UNVERIFIED', reason: 'INVALID_PUBLISHED_REVISION' };
+    }
+    if (m.latestMutationGeneration !== undefined && m.latestMutationGeneration !== null && Number(m.latestMutationGeneration) !== pubGen) {
+        return { ok: false, status: 'STALE', reason: 'GENERATION_MISMATCH' };
+    }
+    if (m.latestAuthoritativeEpoch !== undefined && m.latestAuthoritativeEpoch !== null && Number(m.latestAuthoritativeEpoch) !== pubEpoch) {
+        return { ok: false, status: 'STALE', reason: 'EPOCH_MISMATCH' };
+    }
+    return { ok: true, status: 'CURRENT', pubGen: pubGen, pubEpoch: pubEpoch };
+}
+window.validateFinancialManifestV2_ = validateFinancialManifestV2_;
 
 async function readFinancialManifestBundleV2_(routeKey, opts) {
+    const _validateManifest = (typeof validateFinancialManifestV2_ === 'function')
+        ? validateFinancialManifestV2_
+        : function(m, rk) {
+            if (!m || typeof m !== 'object' || !rk) return { ok: false, status: 'UNVERIFIED' };
+            if (Number(m.contractVersion) !== 1 || m.routeKey !== rk || !m.parts || typeof m.parts !== 'object') return { ok: false, status: 'UNVERIFIED' };
+            const ps = String(m.projectionStatus || '').trim();
+            if (ps === 'UNVERIFIED' || ps === 'FAILED' || ps === 'STALE') return { ok: false, status: ps };
+            const fr = String(m.freshnessStatus || '').trim();
+            if (fr !== 'CURRENT') return { ok: false, status: (fr === 'DIRTY_IN_FLIGHT' || fr === 'RECOMPUTING') ? 'PENDING' : (fr || 'UNVERIFIED') };
+            const pg = Number(m.publishedMutationGeneration), pe = Number(m.publishedFinancialEpoch);
+            if (!Number.isSafeInteger(pg) || pg <= 0 || !Number.isSafeInteger(pe) || pe <= 0) return { ok: false, status: 'UNVERIFIED' };
+            if (m.latestMutationGeneration !== undefined && m.latestMutationGeneration !== null && Number(m.latestMutationGeneration) !== pg) return { ok: false, status: 'STALE' };
+            if (m.latestAuthoritativeEpoch !== undefined && m.latestAuthoritativeEpoch !== null && Number(m.latestAuthoritativeEpoch) !== pe) return { ok: false, status: 'STALE' };
+            return { ok: true, status: 'CURRENT', pubGen: pg, pubEpoch: pe };
+        };
     const options = opts || {};
     const needDashboard = options.dashboard !== false;
     const needExternalSummary = Boolean(options.externalSummary || options.externalRows);
@@ -564,7 +619,7 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
 
     const now = Date.now();
     const cached = window._finMatCache_;
-    if (!forceRefresh && cached && cached.routeKey === routeKey && (now - cached.fetchedAt) < 15000) {
+    if (!forceRefresh && cached && cached.manifest && _validateManifest(cached.manifest, routeKey).ok && cached.routeKey === routeKey && (now - cached.fetchedAt) < 15000) {
         const hasDash = !needDashboard || Boolean(cached.dashboard);
         const hasExtSum = !needExternalSummary || Boolean(cached.externalUnitsSummary);
         const hasExtRows = !needExternalRows || Boolean(cached.externalUnitsReconstructed);
@@ -581,14 +636,18 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
     if (isSoft && isAdmin) {
         const adminBundle = await fetchAdminFinancialBundleV1_(routeKey);
         if (!adminBundle || !adminBundle.success) return null;
-        if (options.requireCurrent && !isFinancialManifestCurrentUI_(adminBundle.manifest)) return null;
-        if (adminBundle.manifest && adminBundle.manifest.freshnessStatus && adminBundle.manifest.freshnessStatus !== 'CURRENT') {
-            showProjectionFreshnessBanner_(adminBundle.manifest.freshnessStatus, 'Финансови данни');
+        const adminVer = _validateManifest(adminBundle.manifest, routeKey);
+        if (!adminVer.ok) {
+            showProjectionFreshnessBanner_(adminVer.status, 'Финансови данни');
+            return null;
         }
+        showProjectionFreshnessBanner_('CURRENT');
         const entry = {
             routeKey: routeKey,
             fetchedAt: now,
             fromAdminGrace: true,
+            publishedGeneration: adminVer.pubGen,
+            publishedEpoch: adminVer.pubEpoch,
             manifest: adminBundle.manifest,
             dashboard: adminBundle.dashboard || null,
             maintenanceBalance: adminBundle.maintenanceBalance || (adminBundle.dashboard && adminBundle.dashboard.maintenanceBalance) || null,
@@ -604,20 +663,20 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
 
     try {
         const mSnap = await fastGetPublicDoc_('financialManifestV1', routeKey, routeKey);
-        if (!mSnap || !mSnap.exists()) return null;
-        const m = mSnap.data() || {};
-        if (m.contractVersion !== 1 || m.routeKey !== routeKey || !m.parts) return null;
-
-        const freshness = m.freshnessStatus || 'UNVERIFIED';
-        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) {showProjectionFreshnessBanner_(freshness, 'Финансови данни');return null;}
-        if (freshness !== 'CURRENT') {
-            showProjectionFreshnessBanner_(freshness === 'DIRTY_IN_FLIGHT' || freshness === 'RECOMPUTING' ? 'PENDING' : freshness, 'Финансови данни');
-        } else {
-            showProjectionFreshnessBanner_('CURRENT');
+        if (!mSnap || !mSnap.exists()) {
+            showProjectionFreshnessBanner_('UNVERIFIED', 'Финансови данни');
+            return null;
         }
+        const m = mSnap.data() || {};
+        const manVer = _validateManifest(m, routeKey);
+        if (!manVer.ok) {
+            showProjectionFreshnessBanner_(manVer.status, 'Финансови данни');
+            return null;
+        }
+        showProjectionFreshnessBanner_('CURRENT');
 
-        const pubGen = Number(m.publishedMutationGeneration);
-        const pubEpoch = Number(m.publishedFinancialEpoch);
+        const pubGen = manVer.pubGen;
+        const pubEpoch = manVer.pubEpoch;
         const parts = m.parts || {};
         const cacheMatchesVersion = Boolean(
             cached &&
@@ -651,9 +710,9 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
         if (!reqs.length && !cacheMatchesVersion) return null;
 
         const snaps = reqs.length ? await Promise.all(reqs) : [];
-        let dashPayload = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch) ? cached.dashboard : null;
-        let extSumPayload = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch) ? cached.externalUnitsSummary : null;
-        let extRowsByYear = (cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch && cached.externalUnitsPeriodRows)
+        let dashPayload = (cached && cached.routeKey === routeKey && cached.publishedGeneration === pubGen && cached.publishedEpoch === pubEpoch) ? cached.dashboard : null;
+        let extSumPayload = (cached && cached.routeKey === routeKey && cached.publishedGeneration === pubGen && cached.publishedEpoch === pubEpoch) ? cached.externalUnitsSummary : null;
+        let extRowsByYear = (cached && cached.routeKey === routeKey && cached.publishedGeneration === pubGen && cached.publishedEpoch === pubEpoch && cached.externalUnitsPeriodRows)
             ? Object.assign({}, cached.externalUnitsPeriodRows) : {};
 
         for (let i = 0; i < snaps.length; i++) {
@@ -663,9 +722,11 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
             const pd = s.data() || {};
             // ZERO VERSION MIXING INVARIANT: every immutable part must match the exact manifest (G, E)!
             if (pd.routeKey !== routeKey ||
+                pd.partStatus === 'FAILED' ||
                 Number(pd.mutationGeneration) !== pubGen ||
                 Number(pd.targetFinancialEpoch) !== pubEpoch ||
                 !pd.payload) {
+                showProjectionFreshnessBanner_('STALE', 'Финансови данни');
                 return null;
             }
             if (meta.kind === 'dashboard') dashPayload = pd.payload;
@@ -675,7 +736,7 @@ async function readFinancialManifestBundleV2_(routeKey, opts) {
 
         const extRec = (needExternalRows && extSumPayload)
             ? reconstructExternalUnitsClient_(extSumPayload, extRowsByYear)
-            : ((cached && cached.routeKey === routeKey && cached.publishedEpoch === pubEpoch) ? cached.externalUnitsReconstructed : null);
+            : ((cached && cached.routeKey === routeKey && cached.publishedGeneration === pubGen && cached.publishedEpoch === pubEpoch) ? cached.externalUnitsReconstructed : null);
 
         const entry = {
             routeKey: routeKey,
@@ -761,7 +822,15 @@ function buildMonthlyReportViewDataFromMaterialized_(payload, reportDetails, met
         idealParts: a.idealParts !== undefined ? a.idealParts : 0,
         art51Multiplier: a.art51Multiplier || null,
         art51Info: a.art51Info || null,
-        due: a.dueCents !== undefined ? Number(a.dueCents) / 100 : Number(a.due || 0)
+        dueCents: a.dueCents !== undefined ? Number(a.dueCents) : Math.round(Number(a.due || 0) * 100),
+        due: a.dueCents !== undefined ? Number(a.dueCents) / 100 : Number(a.due || 0),
+        paidCents: a.paidCents !== undefined ? Number(a.paidCents) : Math.round(Number(a.paid || 0) * 100),
+        paid: a.paidCents !== undefined ? Number(a.paidCents) / 100 : Number(a.paid || 0),
+        saldoCents: a.saldoCents !== undefined ? Number(a.saldoCents) : (
+            (a.dueCents !== undefined ? Number(a.dueCents) : Math.round(Number(a.due || 0) * 100)) -
+            (a.paidCents !== undefined ? Number(a.paidCents) : Math.round(Number(a.paid || 0) * 100))
+        ),
+        categoryBreakdown: (a.categoryBreakdown && typeof a.categoryBreakdown === 'object') ? a.categoryBreakdown : null
     })) : [];
     const collectedVal = det.apartmentCollectedCents !== undefined
         ? Number(det.apartmentCollectedCents) / 100
@@ -808,18 +877,20 @@ async function readMaterializedMonthlyReportV3_(routeKey, period, opts) {
     if (isSoft && isAdmin) {
         const adminRes = await fetchAdminMonthlyReportV3_(routeKey, period);
         if (!adminRes || !adminRes.success || !adminRes.data) return null;
-        if (options.requireCurrent && !isFinancialManifestCurrentUI_(adminRes.manifest)) return null;
-        const fresh = (adminRes.manifest && adminRes.manifest.freshnessStatus) || 'CURRENT';
-        if (fresh !== 'CURRENT') showProjectionFreshnessBanner_(fresh, 'Месечен отчет');
-        else showProjectionFreshnessBanner_('CURRENT');
+        const adminVer = validateFinancialManifestV2_(adminRes.manifest, routeKey);
+        if (!adminVer.ok) {
+            showProjectionFreshnessBanner_(adminVer.status, 'Месечен отчет');
+            return null;
+        }
+        showProjectionFreshnessBanner_('CURRENT');
         const viewData = buildMonthlyReportViewDataFromMaterialized_(adminRes.data, adminRes.reportDetails, {
-            freshnessStatus: fresh,
+            freshnessStatus: 'CURRENT',
             partDocId: adminRes.partDocId,
             availablePeriods: adminRes.availablePeriods,
             availableYears: adminRes.availableYears
         });
         if (!viewData) return null;
-        const wrapped = { success: true, fromAdminGrace: true, viewData: viewData, manifest: adminRes.manifest };
+        const wrapped = { success: true, fromAdminGrace: true, viewData: viewData, manifest: adminRes.manifest, publishedGeneration: adminVer.pubGen, publishedEpoch: adminVer.pubEpoch };
         window._finMatMonthlyCache_[cacheKey] = { fetchedAt: now, result: wrapped };
         return wrapped;
     }
@@ -833,54 +904,62 @@ async function readMaterializedMonthlyReportV3_(routeKey, period, opts) {
             : null;
         if (!m || !m.parts || !m.parts.monthlyReports || !m.parts.monthlyReports[period]) {
             const mSnap = await fastGetPublicDoc_('financialManifestV1', routeKey, routeKey);
-            if (!mSnap || !mSnap.exists()) return null;
+            if (!mSnap || !mSnap.exists()) {
+                showProjectionFreshnessBanner_('UNVERIFIED', 'Месечен отчет');
+                return null;
+            }
             m = mSnap.data() || {};
         }
-        if (m.contractVersion !== 1 || m.routeKey !== routeKey || !m.parts || !m.parts.monthlyReports) return null;
-        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) {
-            showProjectionFreshnessBanner_(m.freshnessStatus || 'UNVERIFIED', 'Месечен отчет');
+        const manVer = validateFinancialManifestV2_(m, routeKey);
+        if (!manVer.ok || !m.parts.monthlyReports) {
+            showProjectionFreshnessBanner_(manVer.ok ? 'UNVERIFIED' : manVer.status, 'Месечен отчет');
             return null;
         }
 
         const partDocId = m.parts.monthlyReports[period];
-        if (!partDocId) return null;
+        if (!partDocId) {
+            showProjectionFreshnessBanner_('CURRENT');
+            return {
+                success: false,
+                periodNotFound: true,
+                manifest: m,
+                publishedGeneration: manVer.pubGen,
+                publishedEpoch: manVer.pubEpoch
+            };
+        }
 
         const pSnap = await fastGetPublicDoc_('monthlyReportSummaryV3', partDocId, routeKey);
         if (!pSnap || !pSnap.exists()) return null;
         const pd = pSnap.data() || {};
 
         // Strict identity & zero-version-mixing guard
-        if (pd.routeKey !== routeKey || pd.period !== period || pd.partType !== 'MONTHLY_REPORT_SUMMARY_V3' || !pd.payload) {
+        if (pd.routeKey !== routeKey || pd.period !== period || pd.partType !== 'MONTHLY_REPORT_SUMMARY_V3' || pd.partStatus === 'FAILED' || !pd.payload) {
+            showProjectionFreshnessBanner_('STALE', 'Месечен отчет');
             return null;
         }
         const pv = m.partVersions && m.partVersions.monthlyReports && m.partVersions.monthlyReports[period];
-        const expectedG = pv ? Number(pv.g) : Number(m.publishedMutationGeneration);
-        const expectedE = pv ? Number(pv.e) : Number(m.publishedFinancialEpoch);
+        const expectedG = pv ? Number(pv.g) : manVer.pubGen;
+        const expectedE = pv ? Number(pv.e) : manVer.pubEpoch;
         if (Number(pd.mutationGeneration) !== expectedG ||
             Number(pd.targetFinancialEpoch) !== expectedE ||
-            expectedE > Number(m.publishedFinancialEpoch)) {
+            expectedE > manVer.pubEpoch) {
+            showProjectionFreshnessBanner_('STALE', 'Месечен отчет');
             return null;
         }
 
-        const freshness = m.freshnessStatus || 'UNVERIFIED';
-        if (options.requireCurrent && !isFinancialManifestCurrentUI_(m)) return null;
-        if (freshness !== 'CURRENT') {
-            showProjectionFreshnessBanner_(freshness === 'DIRTY_IN_FLIGHT' || freshness === 'RECOMPUTING' ? 'PENDING' : freshness, 'Месечен отчет');
-        } else {
-            showProjectionFreshnessBanner_('CURRENT');
-        }
+        showProjectionFreshnessBanner_('CURRENT');
 
         // Require reportDetails for complete 0-GAS UI rendering (Stage 2C.3 parts always carry it)
         if (!pd.reportDetails || typeof pd.reportDetails !== 'object') return null;
 
         const viewData = buildMonthlyReportViewDataFromMaterialized_(pd.payload, pd.reportDetails, {
-            freshnessStatus: freshness,
+            freshnessStatus: 'CURRENT',
             partDocId: partDocId,
             availablePeriods: m.availablePeriods || Object.keys(m.parts.monthlyReports),
             availableYears: m.availableYears || []
         });
         if (!viewData) return null;
-        const wrapped = { success: true, viewData: viewData, partDoc: pd, manifest: m };
+        const wrapped = { success: true, viewData: viewData, partDoc: pd, manifest: m, publishedGeneration: manVer.pubGen, publishedEpoch: manVer.pubEpoch };
         window._finMatMonthlyCache_[cacheKey] = { fetchedAt: now, result: wrapped };
         return wrapped;
     } catch (e) {
@@ -2689,6 +2768,10 @@ async function loadDashboardData() {
                 unitStatements: md.hasExternalUnits ? [{ endingDebtCents: md.externalDebtsCents }] : []
             };
         } else if (!result) {
+            if (dashFlag === 'ON') {
+                // P1-B FAIL-CLOSED: When FIN_DASHBOARD is ON, NEVER fall back to legacy apartments/distributions scans or show stale/unconfirmed figures!
+                throw new Error('DASHBOARD_PROJECTION_UNAVAILABLE');
+            }
             [result, extStmtRes] = await Promise.all([
                 loadDashboardFromFirebase(currentRouteKey),
                 bgApiCall('getExternalUnitsStatementV1', { routeKey: currentRouteKey }).catch(() => null)
@@ -2973,36 +3056,200 @@ window.setSectionAsyncState_ = setSectionAsyncState_;
 // APARTMENT DATA
 // ==============================================
 
+async function readSingleApartmentDocCached_(routeKey, apartmentId, revKey, matBundle) {
+  if (!routeKey || !apartmentId) return null;
+  const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apartmentId) : apartmentId;
+  // Forward-compatible: consume materialized per-apartment balance map if present on buildingDashboardSummaryV1 (0 Firestore reads!)
+  const balMap = matBundle && matBundle.dashboard && matBundle.dashboard.apartmentBalancesByApt;
+  if (balMap && typeof balMap === 'object') {
+    const entry = balMap[normApt] || balMap[apartmentId];
+    if (entry && typeof entry === 'object' && Number.isFinite(Number(entry.balanceCents))) {
+      return {
+        exists: true,
+        balance: Number(entry.balanceCents) / 100,
+        targetFund: Number(entry.targetFundCents || 0) / 100,
+        _fromMaterialized: true
+      };
+    }
+  }
+
+  const cacheKey = routeKey + '|' + normApt + '|' + (revKey || 'legacy');
+  if (revKey && window._finMatAptDocCache_ && window._finMatAptDocCache_[cacheKey]) {
+    return window._finMatAptDocCache_[cacheKey];
+  }
+
+  if ((!window.fb || !window.db) && typeof window.ensureFirebaseSdk_ === 'function') {
+    await window.ensureFirebaseSdk_();
+  }
+  const { routeDoc, getDoc } = window.fb;
+  const db = window.db;
+  const aptRef = routeDoc(db, "apartments", routeKey + "_" + normApt, routeKey);
+  const aptSnap = await getDoc(aptRef);
+  if (!aptSnap || !aptSnap.exists()) {
+    const emptyRes = { exists: false, balance: 0, targetFund: 0, _fromMaterialized: false };
+    if (revKey && window._finMatAptDocCache_) window._finMatAptDocCache_[cacheKey] = emptyRes;
+    return emptyRes;
+  }
+  const data = aptSnap.data() || {};
+  // Strict tenant & apartment isolation check
+  const docRoute = data.buildingId || data.routeKey || '';
+  const docApt = data.apartmentId || '';
+  if ((docRoute && docRoute !== routeKey) || (docApt && docApt !== normApt && docApt !== apartmentId)) {
+    throw new Error('APARTMENT_TENANT_MISMATCH');
+  }
+  const parsed = {
+    exists: true,
+    balance: Number(data.balance || 0),
+    targetFund: Number(data.targetFund || 0),
+    _fromMaterialized: false
+  };
+  if (revKey && window._finMatAptDocCache_) window._finMatAptDocCache_[cacheKey] = parsed;
+  return parsed;
+}
+window.readSingleApartmentDocCached_ = readSingleApartmentDocCached_;
+
 async function loadApartmentFromFirebase(routeKey, apartmentId) {
+  if (!window._projFlagsLoaded_ && typeof ensureProjFlagsLoaded_ === 'function') {
+    await ensureProjFlagsLoaded_();
+  }
+  const dashFlag = (window._projFlags && window._projFlags.FIN_DASHBOARD) || 'OFF';
+  const monthlyFlag = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
+  const v2Strict = (dashFlag === 'ON' || monthlyFlag === 'ON');
+
+  let matBundle = null;
+  let revKey = '';
+  if (v2Strict) {
+    matBundle = await readFinancialManifestBundleV2_(routeKey, { dashboard: true });
+    if (!matBundle || !matBundle.manifest) {
+      return {
+        error: 'Финансовите данни все още се обновяват или не са потвърдени.',
+        failClosed: true,
+        saldo: 0,
+        targetFund: 0,
+        periods: [],
+        aptNotice: ''
+      };
+    }
+    revKey = matBundle.publishedGeneration + ':' + matBundle.publishedEpoch;
+    const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apartmentId) : apartmentId;
+    const aptCacheKey = routeKey + '|' + normApt + '|' + revKey;
+    if (window._finMatAptCache_ && window._finMatAptCache_[aptCacheKey]) {
+      const cachedRes = window._finMatAptCache_[aptCacheKey];
+      window._lastVerifiedApartmentData_ = {
+        routeKey: routeKey,
+        apartmentId: normApt,
+        revKey: revKey,
+        saldo: cachedRes.saldo,
+        targetFund: cachedRes.targetFund,
+        periods: cachedRes.periods
+      };
+      return cachedRes;
+    }
+  }
+
+  let result = { saldo: 0, targetFund: 0, periods: [], aptNotice: "", _verifiedRevision: revKey || null };
+  const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apartmentId) : apartmentId;
+
+  // Forward-compatible 0-legacy-read path when backend publishes per-apartment categoryBreakdown in monthlyReportSummaryV3
+  const hasMatCategoryBreakdown = Boolean(
+    v2Strict &&
+    monthlyFlag === 'ON' &&
+    matBundle && matBundle.manifest &&
+    matBundle.manifest.features &&
+    matBundle.manifest.features.apartmentCategoryBreakdown === true &&
+    matBundle.manifest.parts && matBundle.manifest.parts.monthlyReports
+  );
+
+  if (hasMatCategoryBreakdown) {
+    const aptDoc = await readSingleApartmentDocCached_(routeKey, normApt, revKey, matBundle);
+    if (aptDoc && aptDoc.exists) {
+      result.saldo = aptDoc.balance;
+      result.targetFund = aptDoc.targetFund;
+    }
+    const periodKeys = Object.keys(matBundle.manifest.parts.monthlyReports)
+      .filter(pid => !isFutureTechnicalPeriodUI(pid))
+      .sort((a, b) => periodToSortableClient(a) - periodToSortableClient(b));
+    const periodResults = await Promise.all(
+      periodKeys.map(pid => readMaterializedMonthlyReportV3_(routeKey, pid))
+    );
+    const periodsOut = [];
+    for (let i = 0; i < periodKeys.length; i++) {
+      const mr = periodResults[i];
+      if (!mr || !mr.success || !mr.viewData || !mr.viewData.data) {
+        return {
+          error: 'Месечната разбивка не е потвърдена за всички периоди.',
+          failClosed: true,
+          saldo: 0,
+          targetFund: 0,
+          periods: [],
+          aptNotice: ''
+        };
+      }
+      const aptRow = (mr.viewData.data.apartments || []).find(a => a && (a.apt === normApt || a.apt === apartmentId));
+      if (!aptRow) continue;
+      const cb = aptRow.categoryBreakdown || {};
+      const incomplete = cb.breakdownStatus === 'INCOMPLETE';
+      const fromCents = (v) => (v === null || v === undefined) ? (incomplete ? null : 0) : Number(v) / 100;
+      periodsOut.push({
+        period: periodKeys[i],
+        breakdownStatus: cb.breakdownStatus || 'COMPLETE',
+        breakdownReason: cb.breakdownReason || '',
+        elevator: fromCents(cb.elevatorCents),
+        subscription: fromCents(cb.subscriptionCents),
+        light: fromCents(cb.lightCents),
+        security: fromCents(cb.securityCents),
+        cleaning: fromCents(cb.cleaningCents),
+        podrajka: fromCents(cb.maintenanceCents),
+        remont: fromCents(cb.repairFundCents),
+        water: fromCents(cb.waterCents),
+        platformSubscription: fromCents(cb.platformSubscriptionCents),
+        due: Number(aptRow.dueCents || 0) / 100,
+        paid: Number(aptRow.paidCents || 0) / 100,
+        credit: Number(cb.creditCents || 0) / 100
+      });
+    }
+    result.periods = periodsOut;
+    result._fromMaterializedV3 = true;
+    const aptCacheKey = routeKey + '|' + normApt + '|' + revKey;
+    if (window._finMatAptCache_) window._finMatAptCache_[aptCacheKey] = result;
+    window._lastVerifiedApartmentData_ = {
+      routeKey: routeKey,
+      apartmentId: normApt,
+      revKey: revKey,
+      saldo: result.saldo,
+      targetFund: result.targetFund,
+      periods: result.periods
+    };
+    return result;
+  }
+
   if ((!window.fb || !window.db) && typeof window.ensureFirebaseSdk_ === 'function') {
     await window.ensureFirebaseSdk_();
   }
   const { collection, getDocs, query, where } = window.fb;
   const db = window.db;
 
-  const qApt = query(
-    collection(db, "apartments"),
-    where("buildingId", "==", routeKey),
-    where("apartmentId", "==", apartmentId)
-  );
   const qPeriods = query(
     collection(db, "monthlyReports"),
     where("buildingId", "==", routeKey),
-    where("apartmentId", "==", apartmentId)
+    where("apartmentId", "==", normApt)
   );
-  const [snapApt, snapPeriods] = await Promise.all([getDocs(qApt), getDocs(qPeriods)]);
+  const [aptDoc, snapPeriods] = await Promise.all([
+    readSingleApartmentDocCached_(routeKey, normApt, revKey || 'legacy', matBundle),
+    getDocs(qPeriods)
+  ]);
 
-  let result = { saldo: 0, periods: [], aptNotice: "" };
-
-  snapApt.forEach(doc => {
-    const data = doc.data();
-    result.saldo = Number(data.balance || 0);
-    result.targetFund = Number(data.targetFund || 0);
-  });
+  if (aptDoc && aptDoc.exists) {
+    result.saldo = Number(aptDoc.balance || 0);
+    result.targetFund = Number(aptDoc.targetFund || 0);
+  }
 
   const rawPeriods = [];
   snapPeriods.forEach(doc => {
     const data = doc.data();
+    if (!data) return;
+    if (data.buildingId && data.buildingId !== routeKey) return;
+    if (data.apartmentId && data.apartmentId !== normApt && data.apartmentId !== apartmentId) return;
     const pid = data.periodId || data.period || "";
     // PERIOD INTEGRITY (P0): Exclude future technical reserve periods from public financial statements
     if (isFutureTechnicalPeriodUI(pid)) return;
@@ -3049,6 +3296,19 @@ async function loadApartmentFromFirebase(routeKey, apartmentId) {
     };
   });
 
+  if (v2Strict && revKey) {
+    const aptCacheKey = routeKey + '|' + normApt + '|' + revKey;
+    if (window._finMatAptCache_) window._finMatAptCache_[aptCacheKey] = result;
+    window._lastVerifiedApartmentData_ = {
+      routeKey: routeKey,
+      apartmentId: normApt,
+      revKey: revKey,
+      saldo: result.saldo,
+      targetFund: result.targetFund,
+      periods: result.periods
+    };
+  }
+
   return result;
 }
 
@@ -3092,9 +3352,22 @@ async function loadApartmentData(apartment) {
     const result = await loadApartmentFromFirebase(currentRouteKey, apartment);
     throwIfStaleRouteRequestContext(requestContext);
 
+    if (result && result.failClosed) {
+        const sEl = document.getElementById("saldo");
+        if (sEl) sEl.textContent = "Непотвърдени данни";
+        const tBody = document.getElementById("tableBody");
+        if (tBody) {
+            tBody.innerHTML = '<tr><td colspan="14" style="text-align:center; color:#b45309;">⏳ Финансовите данни все още се обновяват или не са потвърдени. Моля, опитайте отново след малко.</td></tr>';
+        }
+        const art51BoxFc = document.getElementById("individualAptArt51Box");
+        if (art51BoxFc) art51BoxFc.style.display = "none";
+        const extSectFc = document.getElementById("publicExternalUnitsSection");
+        if (extSectFc) extSectFc.style.display = "none";
+        return;
+    }
+
     // Кредитно задължение (паралелен регистър, не влияе на Салдото по-горе)
     if (typeof loadApartmentCreditLiability === 'function') loadApartmentCreditLiability(apartment);
-    if (typeof populateRangeReportSelects === 'function') populateRangeReportSelects('aptRangeFrom', 'aptRangeTo');
 
     if (result && result.error && result.showMessage) {
         document.getElementById("saldo").textContent = "Скрит";
@@ -3247,9 +3520,11 @@ async function loadApartmentData(apartment) {
                 throwIfStaleRouteRequestContext(requestContext);
                 if (matApt && matApt.dashboard && matApt.dashboard.art51ByApartment) {
                     a51 = matApt.dashboard.art51ByApartment[normalizeAptName(apartment)] || matApt.dashboard.art51ByApartment[apartment] || { active: false };
+                } else {
+                    a51 = { active: false };
                 }
             }
-            if (a51 === null) {
+            if (a51 === null && dashFlagApt !== 'ON') {
                 const summaryRes = await apiCall('getApartmentMasterSummary', { apartment: apartment });
                 a51 = (summaryRes && summaryRes.success && summaryRes.data && summaryRes.data.art51 && summaryRes.data.art51.active) ? summaryRes.data.art51 : { active: false };
             }
@@ -3287,6 +3562,10 @@ async function loadApartmentData(apartment) {
                     if (matExt && matExt.externalUnitsSummary && Array.isArray(matExt.externalUnitsSummary.unitSummaries)) {
                         units = matExt.externalUnitsSummary.unitSummaries;
                         usedPreExt = true;
+                    } else {
+                        // Strict fail-closed when FIN_EXTERNAL_UNITS === 'ON': do not fall back to GAS recalculation
+                        usedPreExt = true;
+                        units = [];
                     }
                 }
                 if (!usedPreExt) {
@@ -3700,13 +3979,17 @@ window.submitPayment = async function () {
 
 window.loadPaymentDue = async function() {
     const requestContext = captureRouteRequestContext();
-    const apt = document.getElementById("adminApt").value;
-    const period = document.getElementById("adminPeriod").value.trim();
+    const aptEl = document.getElementById("adminApt");
+    const periodEl = document.getElementById("adminPeriod");
+    const apt = aptEl ? aptEl.value : "";
+    const period = periodEl ? periodEl.value.trim() : "";
     const lbl = document.getElementById("lbl-paymentDue");
     
     if (!lbl) return;
+    // Skip hidden legacy payment tab in V2 mode (avoids 2 redundant Firestore GETs on every Admin Panel open)
+    if (lbl.offsetParent === null) return;
     
-    if (!apt || !period || !window.fb || !window.db) {
+    if (!apt || !period) {
         lbl.innerHTML = "";
         lbl.className = "charge-current";
         return;
@@ -3716,6 +3999,49 @@ window.loadPaymentDue = async function() {
     lbl.className = "charge-current loading";
     
     try {
+        const currency = sessionStorage.getItem("currency_" + currentRouteKey) || "лв.";
+        const monthlyFlag = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
+        if (monthlyFlag === 'ON') {
+            const matBundle = await readFinancialManifestBundleV2_(currentRouteKey, { dashboard: true });
+            throwIfStaleRouteRequestContext(requestContext);
+            if (!matBundle || !matBundle.manifest) {
+                lbl.className = "charge-current";
+                lbl.innerHTML = '<span style="color:#b45309;">(данните не са потвърдени)</span>';
+                return;
+            }
+            const revKey = matBundle.publishedGeneration + ':' + matBundle.publishedEpoch;
+            const [matRes, aptDoc] = await Promise.all([
+                readMaterializedMonthlyReportV3_(currentRouteKey, period),
+                readSingleApartmentDocCached_(currentRouteKey, apt, revKey, matBundle)
+            ]);
+            throwIfStaleRouteRequestContext(requestContext);
+            if (!matRes || (!matRes.success && !matRes.periodNotFound)) {
+                lbl.className = "charge-current";
+                lbl.innerHTML = '<span style="color:#b45309;">(данните не са потвърдени)</span>';
+                return;
+            }
+            let balanceStr = "";
+            if (aptDoc && aptDoc.exists) {
+                const bal = Number(aptDoc.balance || 0);
+                const colorClass = bal > 0 ? "value-red" : "value-green";
+                balanceStr = `, салдо <span class="${colorClass}">${bal.toFixed(2)} ${currency}</span>`;
+            }
+            let paid = 0;
+            if (matRes.success && matRes.viewData && matRes.viewData.data && Array.isArray(matRes.viewData.data.apartments)) {
+                const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apt) : apt;
+                const row = matRes.viewData.data.apartments.find(a => a && (a.apt === normApt || a.apt === apt));
+                if (row) paid = Number(row.paidCents !== undefined ? row.paidCents / 100 : (row.paid || 0));
+            }
+            lbl.className = "charge-current";
+            lbl.innerHTML = `(платено <span class="value-green">${paid.toFixed(2)} ${currency}</span>${balanceStr})`;
+            return;
+        }
+
+        if (!window.fb || !window.db) {
+            lbl.innerHTML = "";
+            lbl.className = "charge-current";
+            return;
+        }
         const { routeDoc, getDoc } = window.fb;
         const db = window.db;
         
@@ -3726,7 +4052,6 @@ window.loadPaymentDue = async function() {
         const [snap, aptSnap] = await Promise.all([getDoc(docRef), getDoc(aptDocRef)]);
         throwIfStaleRouteRequestContext(requestContext);
         
-        const currency = sessionStorage.getItem("currency_" + currentRouteKey) || "лв.";
         let balanceStr = "";
         
         if (aptSnap.exists()) {
@@ -3822,9 +4147,36 @@ window.loadCurrentCharges = async function () {
     setChargeLabelsLoading();
 
     try {
-        // Четем buildingCharges (MASTER) и chargesV2 (брутни начислени суми) паралелно от Firebase.
-        // При наличие на външни самостоятелни обекти (EXT_k), MASTER пази само апартаментния дял,
-        // докато „Текущо“ трябва да показва общия действително въведен разход за категорията и периода.
+        if (!window._projFlagsLoaded_ && typeof ensureProjFlagsLoaded_ === 'function') {
+            await ensureProjFlagsLoaded_();
+        }
+        const monthlyFlag = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
+        if (monthlyFlag === 'ON') {
+            const matRes = await readMaterializedMonthlyReportV3_(currentRouteKey, period);
+            throwIfStaleRouteRequestContext(requestContext);
+            if (!matRes) {
+                // Fail-closed: manifest is stale/failed/missing — never scan legacy chargesV2/buildingCharges!
+                clearChargeLabels();
+                return;
+            }
+            if (matRes.periodNotFound) {
+                // Manifest is verified CURRENT, selected period simply has no charges yet
+                chargeLabelsMap.forEach(c => updateChargeLabel(c.labelId, c.name, null));
+                return;
+            }
+            if (matRes.success && matRes.viewData && matRes.viewData.data && matRes.viewData.data.v3Summary && matRes.viewData.data.v3Summary.grossByCategoryCents) {
+                const g = matRes.viewData.data.v3Summary.grossByCategoryCents;
+                chargeLabelsMap.forEach(c => {
+                    const rawCents = Object.prototype.hasOwnProperty.call(g, c.key) ? Number(g[c.key]) : NaN;
+                    updateChargeLabel(c.labelId, c.name, Number.isFinite(rawCents) ? (rawCents / 100) : null);
+                });
+                return;
+            }
+            clearChargeLabels();
+            return;
+        }
+
+        // Legacy fallback ONLY when FIN_MONTHLY_REPORT_V3 !== 'ON'
         const { routeDoc, getDoc, collection, getDocs, query, where } = window.fb;
         const db = window.db;
 
@@ -6494,11 +6846,11 @@ async function loadMonthlyReportFromFirebase(routeKey, period) {
   }
   const flagMode = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
 
-  // STAGE 2C.3 CUTOVER (ON): Direct Firestore read of precomputed monthlyReportSummaryV3 — 0 GAS calls!
+  // STAGE 2C.3 CUTOVER (ON): Direct Firestore read of precomputed monthlyReportSummaryV3 — 0 GAS calls, strict fail-closed!
   if (flagMode === 'ON') {
     const matRes = await readMaterializedMonthlyReportV3_(routeKey, period, {requireCurrent: true});
     if (matRes && matRes.permissionDenied) {
-      return { success: false, error: 'Достъпът до финансовия отчет е ограничен поради неплатен абонамент.' };
+      return { success: false, failClosed: true, error: 'Достъпът до финансовия отчет е ограничен поради неплатен абонамент.' };
     }
     if (matRes && matRes.success && matRes.viewData) {
       if (Array.isArray(matRes.viewData.data.availablePeriods) && matRes.viewData.data.availablePeriods.length) {
@@ -6506,7 +6858,18 @@ async function loadMonthlyReportFromFirebase(routeKey, period) {
       }
       if (isFinancialManifestCurrentUI_(matRes.manifest)) return matRes.viewData;
     }
-    return {success:false,error:'Месечният отчет не е актуален или още не е потвърден.',freshnessStatus:matRes?.manifest?.freshnessStatus || 'UNVERIFIED'};
+    if (matRes && matRes.periodNotFound) {
+      if (matRes.manifest && Array.isArray(matRes.manifest.availablePeriods) && matRes.manifest.availablePeriods.length) {
+        populateAvailableReportPeriodsList_(matRes.manifest.availablePeriods);
+      }
+      return { success: false, failClosed: true, periodNotFound: true, error: 'Няма публикуван финансов отчет за избрания период.' };
+    }
+    return {
+      success: false,
+      failClosed: true,
+      error: 'Месечният отчет не е актуален или още не е потвърден.',
+      freshnessStatus: matRes?.manifest?.freshnessStatus || 'UNVERIFIED'
+    };
   }
 
   // SHADOW / PARITY: non-blocking background read to verify eurocent parity against legacy
@@ -7193,9 +7556,14 @@ function switchAdminTab(tab) {
     if (navSettings) { navSettings.style.opacity = (tab === 'settings') ? '1' : '0.5'; navSettings.style.boxShadow = (tab === 'settings') ? '0 0 0 2px #fff, 0 0 0 4px #64748b' : 'none'; }
     if (navDist) { navDist.style.opacity = (tab === 'distribution') ? '1' : '0.5'; navDist.style.boxShadow = (tab === 'distribution') ? '0 0 0 2px #fff, 0 0 0 4px #3b82f6' : 'none'; }
     
+    const _tabRev = (window._finMatCache_ && window._finMatCache_.routeKey === currentRouteKey && window._finMatCache_.publishedGeneration)
+        ? (currentRouteKey + '|' + window._finMatCache_.publishedGeneration + ':' + window._finMatCache_.publishedEpoch)
+        : (currentRouteKey + '|base');
+    window._adminTabLoadedRevision_ = window._adminTabLoadedRevision_ || Object.create(null);
+
     if (tab === 'incomes') {
         const periodField = document.getElementById("v2IncomePeriod");
-        if (periodField) {
+        if (periodField && !periodField.value) {
             if (typeof getActiveSofiaPeriod === 'function') {
                 periodField.value = getActiveSofiaPeriod();
             } else {
@@ -7203,19 +7571,28 @@ function switchAdminTab(tab) {
                 periodField.value = String(now.getMonth() + 1).padStart(2, '0') + "." + now.getFullYear();
             }
         }
-        if (typeof loadIncomesV2 === 'function') loadIncomesV2();
-        if (typeof loadExternalPayers === 'function') loadExternalPayers();
-        if (typeof loadExternalUnitsData === 'function') loadExternalUnitsData(true);
-        if (typeof loadCreditLiabilitiesRegister === 'function') loadCreditLiabilitiesRegister();
+        if (window._adminTabLoadedRevision_.incomes !== _tabRev) {
+            window._adminTabLoadedRevision_.incomes = _tabRev;
+            if (typeof loadIncomesV2 === 'function') loadIncomesV2();
+            if (typeof loadExternalPayers === 'function') loadExternalPayers();
+            if (typeof loadExternalUnitsData === 'function') loadExternalUnitsData(true);
+            if (typeof loadCreditLiabilitiesRegister === 'function') loadCreditLiabilitiesRegister();
+        }
         if (typeof updateCreditCategoryAvailability === 'function') updateCreditCategoryAvailability();
         if (typeof v2LoadPaymentDue === 'function') v2LoadPaymentDue();
     }
     if (tab === 'distribution') {
-        if (typeof loadDistributionsV2 === 'function') loadDistributionsV2();
+        if (window._adminTabLoadedRevision_.distribution !== _tabRev) {
+            window._adminTabLoadedRevision_.distribution = _tabRev;
+            if (typeof loadDistributionsV2 === 'function') loadDistributionsV2();
+        }
         if (typeof updateV2DistAvailableSum === 'function') updateV2DistAvailableSum();
     }
     if (tab === 'expenses') {
-        if (typeof loadChargesV2Register === 'function') loadChargesV2Register();
+        if (window._adminTabLoadedRevision_.expenses !== _tabRev) {
+            window._adminTabLoadedRevision_.expenses = _tabRev;
+            if (typeof loadChargesV2Register === 'function') loadChargesV2Register();
+        }
     }
 }
 window.switchAdminTab = switchAdminTab;
@@ -7247,12 +7624,28 @@ window.updateCreditCategoryAvailability = async function() {
 
     if (_creditIdealPartsOk === null) {
         try {
-            const res = await apiCall('getBuildingIdealParts', { pin: getStoredPin() });
-            throwIfStaleRouteRequestContext(requestContext);
-            const missing = res && res.success && apartmentList
-                ? apartmentList.filter(a => !res.parts || res.parts[a] === undefined || res.parts[a] === "" || parseFloat(res.parts[a]) <= 0)
-                : apartmentList;
-            _creditIdealPartsOk = missing.length === 0;
+            let res = null;
+            if (window._projFlags && window._projFlags.ADMIN_ENTRANCE_CONFIG === 'ON' && typeof fetchAdminConfigSnapshotV1_ === 'function') {
+                const snap = await fetchAdminConfigSnapshotV1_(currentRouteKey, false);
+                throwIfStaleRouteRequestContext(requestContext);
+                if (snap && snap.data && snap.data.idealPartsMeta) {
+                    if (typeof snap.data.idealPartsMeta.allPopulated === 'boolean') {
+                        _creditIdealPartsOk = snap.data.idealPartsMeta.allPopulated;
+                    } else {
+                        res = Object.assign({ success: true, parts: snap.data.idealParts || {} }, snap.data.idealPartsMeta);
+                    }
+                }
+            }
+            if (_creditIdealPartsOk === null) {
+                if (!res) {
+                    res = await apiCall('getBuildingIdealParts', { pin: getStoredPin() });
+                    throwIfStaleRouteRequestContext(requestContext);
+                }
+                const missing = res && res.success && apartmentList
+                    ? apartmentList.filter(a => !res.parts || res.parts[a] === undefined || res.parts[a] === "" || parseFloat(res.parts[a]) <= 0)
+                    : apartmentList;
+                _creditIdealPartsOk = missing.length === 0;
+            }
         } catch (e) {
             if (isStaleRouteRequestError(e)) return;
             _creditIdealPartsOk = false;
@@ -7446,6 +7839,42 @@ window.v2LoadPaymentDue = async function(operationContext) {
     lbl.innerHTML = '(зареждане<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>)';
 
     try {
+        const monthlyFlag = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
+        if (monthlyFlag === 'ON' && category !== 'Кредит' && activePeriod) {
+            const matBundle = await readFinancialManifestBundleV2_(operationRouteKey, { dashboard: true });
+            assertSelectionCurrent();
+            if (!matBundle || !matBundle.manifest) {
+                lbl.className = "charge-current";
+                lbl.innerHTML = '<span style="color:#b45309;">(данните не са потвърдени)</span>';
+                return;
+            }
+            const revKey = matBundle.publishedGeneration + ':' + matBundle.publishedEpoch;
+            const [matRes, aptDoc] = await Promise.all([
+                readMaterializedMonthlyReportV3_(operationRouteKey, activePeriod),
+                readSingleApartmentDocCached_(operationRouteKey, apt, revKey, matBundle)
+            ]);
+            assertSelectionCurrent();
+            if (!matRes || (!matRes.success && !matRes.periodNotFound)) {
+                lbl.className = "charge-current";
+                lbl.innerHTML = '<span style="color:#b45309;">(данните не са потвърдени)</span>';
+                return;
+            }
+            let balanceStr = "";
+            if (aptDoc && aptDoc.exists) {
+                const bal = Number(aptDoc.balance || 0);
+                const colorClass = bal > 0 ? "value-red" : "value-green";
+                balanceStr = `, салдо <span class="${colorClass}">${bal.toFixed(2)} ${currency}</span>`;
+            }
+            let paid = 0;
+            if (matRes.success && matRes.viewData && matRes.viewData.data && Array.isArray(matRes.viewData.data.apartments)) {
+                const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apt) : apt;
+                const row = matRes.viewData.data.apartments.find(a => a && (a.apt === normApt || a.apt === apt));
+                if (row) paid = Number(row.paidCents !== undefined ? row.paidCents / 100 : (row.paid || 0));
+            }
+            lbl.className = "charge-current";
+            lbl.innerHTML = `(платено <span class="value-green">${paid.toFixed(2)} ${currency}</span>${balanceStr})`;
+            return;
+        }
         if ((!window.fb || !window.db) && typeof window.ensureFirebaseSdk_ === 'function') {
             await window.ensureFirebaseSdk_();
             assertSelectionCurrent();
@@ -7711,34 +8140,85 @@ window.calcApartmentRangeReport = async function() {
         resultEl.innerHTML = '<span style="color:red;">Началният период трябва да е преди крайния.</span>';
         return;
     }
-    if (!window.fb || !window.fb.getDocs) {
-        resultEl.innerHTML = '<span style="color:red;">Firebase не е зареден.</span>';
-        return;
-    }
-
     resultEl.innerHTML = "Изчисляване...";
     try {
-        const { collection, getDocs, query, where } = window.fb;
-        const db = window.db;
-        const q = query(collection(db, "monthlyReports"), where("buildingId", "==", currentRouteKey), where("apartmentId", "==", apt));
-        const snap = await getDocs(q);
-        throwIfStaleRouteRequestContext(requestContext);
-
-        let totalDue = 0, totalPaid = 0, monthsCount = 0;
+        const dashFlag = (window._projFlags && window._projFlags.FIN_DASHBOARD) || 'OFF';
+        const monthlyFlag = (window._projFlags && window._projFlags.FIN_MONTHLY_REPORT_V3) || 'OFF';
         const fromN = periodToSortableClient(fromPeriod);
         const toN = periodToSortableClient(toPeriod);
-        snap.forEach(d => {
-            const r = d.data();
-            const pN = periodToSortableClient(r.periodId);
-            if (pN >= fromN && pN <= toN) {
-                totalDue += parseFloat(r.totalDue) || 0;
-                totalPaid += parseFloat(r.totalPaid) || 0;
-                monthsCount++;
-            }
-        });
+        const normApt = typeof normalizeAptName === 'function' ? normalizeAptName(apt) : apt;
+        let totalDueCents = 0, totalPaidCents = 0, monthsCount = 0;
 
+        if (monthlyFlag === 'ON' || dashFlag === 'ON') {
+            const matBundle = await readFinancialManifestBundleV2_(currentRouteKey, { dashboard: true });
+            throwIfStaleRouteRequestContext(requestContext);
+            if (!matBundle || !matBundle.manifest) {
+                resultEl.innerHTML = '<span style="color:#b45309;">⏳ Финансовите данни все още се обновяват или не са потвърдени.</span>';
+                return;
+            }
+            const revKey = matBundle.publishedGeneration + ':' + matBundle.publishedEpoch;
+            const verified = window._lastVerifiedApartmentData_;
+            if (verified && verified.routeKey === currentRouteKey &&
+                (verified.apartmentId === normApt || verified.apartmentId === apt) &&
+                verified.revKey === revKey && Array.isArray(verified.periods)) {
+                verified.periods.forEach(r => {
+                    const pN = periodToSortableClient(r.period);
+                    if (pN >= fromN && pN <= toN) {
+                        totalDueCents += Math.round((Number(r.due) || 0) * 100);
+                        totalPaidCents += Math.round((Number(r.paid) || 0) * 100);
+                        monthsCount++;
+                    }
+                });
+            } else {
+                const mParts = (matBundle.manifest.parts && matBundle.manifest.parts.monthlyReports) || {};
+                const targetPeriods = Object.keys(mParts)
+                    .filter(pid => !isFutureTechnicalPeriodUI(pid))
+                    .filter(pid => {
+                        const pN = periodToSortableClient(pid);
+                        return pN >= fromN && pN <= toN;
+                    });
+                const mrList = await Promise.all(targetPeriods.map(pid => readMaterializedMonthlyReportV3_(currentRouteKey, pid)));
+                throwIfStaleRouteRequestContext(requestContext);
+                for (let i = 0; i < mrList.length; i++) {
+                    const mr = mrList[i];
+                    if (!mr || !mr.success || !mr.viewData || !mr.viewData.data) {
+                        resultEl.innerHTML = '<span style="color:#b45309;">⏳ Финансовите данни за избрания диапазон не са потвърдени.</span>';
+                        return;
+                    }
+                    const row = (mr.viewData.data.apartments || []).find(a => a && (a.apt === normApt || a.apt === apt));
+                    if (row) {
+                        totalDueCents += Number.isFinite(row.dueCents) ? Number(row.dueCents) : Math.round((Number(row.due) || 0) * 100);
+                        totalPaidCents += Number.isFinite(row.paidCents) ? Number(row.paidCents) : Math.round((Number(row.paid) || 0) * 100);
+                        monthsCount++;
+                    }
+                }
+            }
+        } else {
+            if (!window.fb || !window.fb.getDocs) {
+                resultEl.innerHTML = '<span style="color:red;">Firebase не е зареден.</span>';
+                return;
+            }
+            const { collection, getDocs, query, where } = window.fb;
+            const db = window.db;
+            const q = query(collection(db, "monthlyReports"), where("buildingId", "==", currentRouteKey), where("apartmentId", "==", normApt));
+            const snap = await getDocs(q);
+            throwIfStaleRouteRequestContext(requestContext);
+
+            snap.forEach(d => {
+                const r = d.data();
+                const pN = periodToSortableClient(r.periodId);
+                if (pN >= fromN && pN <= toN) {
+                    totalDueCents += Math.round((parseFloat(r.totalDue) || 0) * 100);
+                    totalPaidCents += Math.round((parseFloat(r.receivedPaid ?? r.totalPaid ?? r.paid) || 0) * 100);
+                    monthsCount++;
+                }
+            });
+        }
+
+        const totalDue = totalDueCents / 100;
+        const totalPaid = totalPaidCents / 100;
         const currency = sessionStorage.getItem("currency_" + currentRouteKey) || "EUR";
-        const diff = totalDue - totalPaid;
+        const diff = (totalDueCents - totalPaidCents) / 100;
         const diffColor = diff > 0.01 ? "value-red" : "value-green";
         resultEl.innerHTML = `
             <div style="display:flex; flex-direction:column; gap:4px;">
@@ -9760,25 +10240,42 @@ window.submitDistributionV2 = async function() {
 
         assertFinancialOperationContextCurrent(operationContext);
         const selectedApartmentSet = buildValidatedFinancialApartmentSet_(selectedApts);
-        const promises = selectedApartmentSet.map(apartment => getDoc(routeDoc(
-            db,
-            "apartments",
-            operationContext.routeKey + "_" + apartment.targetId,
-            operationContext.routeKey
-        )));
-        const snaps = await Promise.all(promises);
-        assertFinancialOperationContextCurrent(operationContext);
-
         const selectedIdealParts = {};
-        snaps.forEach((snap, index) => {
-            if (snap.exists()) {
-                const apartmentData = snap.data();
-                if (apartmentData && typeof apartmentData === "object" &&
-                    Object.prototype.hasOwnProperty.call(apartmentData, "idealParts")) {
-                    selectedIdealParts[selectedApartmentSet[index].canonicalId] = apartmentData.idealParts;
-                }
+        let loadedFromAdminConfig = false;
+        if (window._projFlags && window._projFlags.ADMIN_ENTRANCE_CONFIG === 'ON' && typeof fetchAdminConfigSnapshotV1_ === 'function') {
+            const cfgSnap = await fetchAdminConfigSnapshotV1_(operationContext.routeKey, false);
+            assertFinancialOperationContextCurrent(operationContext);
+            if (cfgSnap && cfgSnap.data && cfgSnap.data.idealParts && typeof cfgSnap.data.idealParts === 'object') {
+                selectedApartmentSet.forEach(apartment => {
+                    if (Object.prototype.hasOwnProperty.call(cfgSnap.data.idealParts, apartment.canonicalId)) {
+                        selectedIdealParts[apartment.canonicalId] = cfgSnap.data.idealParts[apartment.canonicalId];
+                    } else if (Object.prototype.hasOwnProperty.call(cfgSnap.data.idealParts, apartment.targetId)) {
+                        selectedIdealParts[apartment.canonicalId] = cfgSnap.data.idealParts[apartment.targetId];
+                    }
+                });
+                loadedFromAdminConfig = true;
             }
-        });
+        }
+        if (!loadedFromAdminConfig) {
+            const promises = selectedApartmentSet.map(apartment => getDoc(routeDoc(
+                db,
+                "apartments",
+                operationContext.routeKey + "_" + apartment.targetId,
+                operationContext.routeKey
+            )));
+            const snaps = await Promise.all(promises);
+            assertFinancialOperationContextCurrent(operationContext);
+
+            snaps.forEach((snap, index) => {
+                if (snap.exists()) {
+                    const apartmentData = snap.data();
+                    if (apartmentData && typeof apartmentData === "object" &&
+                        Object.prototype.hasOwnProperty.call(apartmentData, "idealParts")) {
+                        selectedIdealParts[selectedApartmentSet[index].canonicalId] = apartmentData.idealParts;
+                    }
+                }
+            });
+        }
         const allocationPlan = buildValidatedFinancialAllocationPlan_(
             selectedApts,
             selectedIdealParts,
@@ -10327,6 +10824,8 @@ window.loadExternalUnitsData = async function(silent) {
                 assertCurrent();
                 if (matBundle && matBundle.externalUnitsReconstructed && matBundle.externalUnitsReconstructed.success) {
                     res = Object.assign({ _fromPrecomputed: true }, matBundle.externalUnitsReconstructed);
+                } else {
+                    throw new Error('Финансовата проекция за самостоятелните обекти не е потвърдена или все още се обновява.');
                 }
             } else if (extFlag === 'PARITY') {
                 const [matBundle, legRes] = await Promise.all([
